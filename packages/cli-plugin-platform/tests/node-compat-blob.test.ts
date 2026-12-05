@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { Blob as NativeBlob } from 'node:buffer';
 import {
   AbortControllerPolyfill,
   BlobPolyfill,
@@ -54,7 +55,7 @@ describe('guest Blob', () => {
     expect(await file.text()).toBe('hello');
     expect(await new BlobPolyfill([file]).text()).toBe('hello');
     expect(() => new BlobPolyfill([{} as never])).toThrow(TypeError);
-    expect(() => new BlobPolyfill([new Blob(['hi'])])).toThrow(TypeError);
+    expect(() => new BlobPolyfill([new NativeBlob(['hi'])])).toThrow(TypeError);
   });
 
   it('installs the polyfill when the guest has no Blob', () => {

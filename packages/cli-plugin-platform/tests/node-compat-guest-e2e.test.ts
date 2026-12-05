@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -36,7 +37,7 @@ if (skipReason) console.warn(`node-compat guest e2e${skipReason}`);
  * The guest calls the overlays with the arguments the u64 fixes are about, so a value
  * that is not a BigInt or safe integer would trap the real canonical-ABI lowering.
  */
-const APP = `import { getRandomValues, randomBytes, randomFillSync } from 'node:crypto';
+const APP = `import { getRandomValues, randomBytes, randomFillSync, subtle } from 'node:crypto';
 import * as fs from 'node:fs';
 
 function attempt(run: () => unknown): unknown {
@@ -49,6 +50,12 @@ function attempt(run: () => unknown): unknown {
 
 export default async (): Promise<Response> => {
   const out: Record<string, unknown> = {};
+  const key = await subtle.importKey('jwk', JWK_FIXTURE, {name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256'}, false, ['verify']);
+  const signature = Uint8Array.from(SIGNATURE_FIXTURE);
+  const payload = new TextEncoder().encode('signed guest payload');
+  out.signatureValid = await subtle.verify('RSASSA-PKCS1-v1_5', key, signature, payload);
+  payload[0] ^= 1;
+  out.alteredValid = await subtle.verify('RSASSA-PKCS1-v1_5', key, signature, payload);
   out.chunked = (randomBytes(70_000) as Uint8Array).length;
   out.fractional = (randomBytes(1.5) as Uint8Array).length;
   out.cap = attempt(() => randomBytes(2 ** 31));
@@ -82,7 +89,13 @@ describe('node-compat overlays in a real componentize-qjs guest', () => {
     async () => {
       if (wasmtime === undefined || qjs === undefined) throw new Error('unreachable');
       const root = makeProject();
-      writeFileSync(join(root, 'src', 'app.ts'), APP);
+      const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const signature = sign('sha256', Buffer.from('signed guest payload'), privateKey);
+      const app = APP.replace(
+        'JWK_FIXTURE',
+        JSON.stringify(publicKey.export({ format: 'jwk' })),
+      ).replace('SIGNATURE_FIXTURE', JSON.stringify(Array.from(signature)));
+      writeFileSync(join(root, 'src', 'app.ts'), app);
       const data = mkdtempSync(join(tmpdir(), 'node-compat-guest-data-'));
       mkdirSync(data, { recursive: true });
       const deps = {
@@ -135,6 +148,8 @@ describe('node-compat overlays in a real componentize-qjs guest', () => {
         throw new Error(`guest did not answer: ${failure}\n${stderr}`);
       }
       expect(body).toEqual({
+        signatureValid: true,
+        alteredValid: false,
         chunked: 70_000,
         fractional: 1,
         cap: 'ERR_OUT_OF_RANGE',
