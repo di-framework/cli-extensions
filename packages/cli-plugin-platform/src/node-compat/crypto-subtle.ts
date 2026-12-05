@@ -186,8 +186,8 @@ function importRsaPublicKey(
   }
   const modulus = jwkInteger(jwk.n, 2048);
   const exponent = jwkInteger(jwk.e, 32);
-  const n = BigInt('0x' + bytesToHex(modulus));
-  const e = BigInt('0x' + bytesToHex(exponent));
+  const n = BigInt(`0x${bytesToHex(modulus)}`);
+  const e = BigInt(`0x${bytesToHex(exponent)}`);
   const modulusLength = n.toString(2).length;
   if (modulusLength < 2048 || !(n & 1n) || e < 3n || !(e & 1n)) {
     throw dataError('Invalid RSA modulus or public exponent');

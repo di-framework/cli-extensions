@@ -71,6 +71,13 @@ describe('node:crypto overlay', () => {
     expect(await subtle.verify(alg, key, sig.subarray(1), data)).toBe(false);
     data[0] = (data[0] ?? 0) ^ 1;
     expect(await subtle.verify(alg, key, sig, data)).toBe(false);
+    await expect(
+      subtle.importKey('jwk', jwk, { ...alg, hash: 'SHA-384' }, false, ['verify']),
+    ).rejects.toThrow();
+    await expect(subtle.importKey('jwk', jwk, alg, false, ['sign'])).rejects.toThrow();
+    await expect(subtle.exportKey('raw', key)).rejects.toThrow();
+    const noUsages = await subtle.importKey('jwk', jwk, alg, false, []);
+    await expect(subtle.verify(alg, noUsages, sig, data)).rejects.toThrow();
     for (const overrides of [
       { alg: 'PS256' },
       { d: 'AQAB' },
@@ -78,6 +85,7 @@ describe('node:crypto overlay', () => {
       { key_ops: [] },
       { e: 'AA' },
       { n: '!' },
+      { n: 'AQAB' },
     ]) {
       await expect(
         subtle.importKey('jwk', { ...jwk, ...overrides }, alg, false, ['verify']),
