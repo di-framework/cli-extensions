@@ -3,6 +3,9 @@ import { p256 } from '@noble/curves/nist.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256, sha384, sha512 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { base64urlnopad } from '@scure/base';
+import { PKCS1_SHA256 } from 'micro-rsa-dsa-dh/rsa.js';
 import { toArrayBuffer, toBytes } from './bytes';
 import { digestSync, hashFunction, normalizeHashName } from './crypto-hash';
 import { fillRandom, getRandomBytes } from './wasi-random';
@@ -16,7 +19,7 @@ export type GuestCryptoKey = {
   extractable: boolean;
   algorithm: { name: string; [parameter: string]: unknown };
   usages: string[];
-  kind: 'hmac' | 'hkdf' | 'aes-gcm' | 'ecdh-private' | 'ecdh-public';
+  kind: 'hmac' | 'hkdf' | 'aes-gcm' | 'ecdh-private' | 'ecdh-public' | 'rsa-public';
   bytes: Uint8Array;
 };
 
@@ -145,6 +148,67 @@ async function digest(algorithm: AlgorithmIdentifier, data: BufferSource): Promi
   return toArrayBuffer(digestSync(name, toBytes(data)));
 }
 
+const rsaKeys = new WeakMap<GuestCryptoKey, { n: bigint; e: bigint }>();
+
+function jwkInteger(value: unknown, maxBytes: number): Uint8Array {
+  if (typeof value === 'string' && value.length <= Math.ceil((maxBytes * 4) / 3)) {
+    try {
+      const bytes = base64urlnopad.decode(value);
+      if (bytes.length && bytes[0] !== 0) return bytes;
+    } catch {
+      // Normalize decoding errors to the WebCrypto import error.
+    }
+  }
+  throw dataError('Invalid RSA public key integer');
+}
+
+function importRsaPublicKey(
+  jwk: JsonWebKey,
+  algorithm: AlgorithmIdentifier,
+  extractable: boolean,
+  usages: string[],
+): GuestCryptoKey {
+  if (hashFromAlgorithm(algorithmParams(algorithm).hash) !== 'sha256') {
+    throw notSupported('RSA verification requires SHA-256');
+  }
+  if (usages.some((usage) => usage !== 'verify')) throw invalidAccess('RSA verification');
+  if (
+    jwk.kty !== 'RSA' ||
+    jwk.d !== undefined ||
+    (jwk.alg !== undefined && jwk.alg !== 'RS256') ||
+    (jwk.use !== undefined && jwk.use !== 'sig') ||
+    (jwk.ext === false && extractable) ||
+    (jwk.key_ops !== undefined &&
+      (!Array.isArray(jwk.key_ops) ||
+        !usages.every((usage) => (jwk.key_ops as unknown[]).includes(usage))))
+  ) {
+    throw dataError('Incompatible RSA public JWK');
+  }
+  const modulus = jwkInteger(jwk.n, 2048);
+  const exponent = jwkInteger(jwk.e, 32);
+  const n = BigInt('0x' + bytesToHex(modulus));
+  const e = BigInt('0x' + bytesToHex(exponent));
+  const modulusLength = n.toString(2).length;
+  if (modulusLength < 2048 || !(n & 1n) || e < 3n || !(e & 1n)) {
+    throw dataError('Invalid RSA modulus or public exponent');
+  }
+  const key: GuestCryptoKey = {
+    type: 'public',
+    extractable,
+    usages,
+    kind: 'rsa-public',
+    bytes: modulus,
+    algorithm: {
+      name: 'RSASSA-PKCS1-v1_5',
+      hash: { name: 'SHA-256' },
+      modulusLength,
+      publicExponent: exponent,
+    },
+  };
+  rsaKeys.set(key, { n, e });
+  return key;
+}
+
 async function importKey(
   format: string,
   keyData: BufferSource | JsonWebKey,
@@ -154,6 +218,9 @@ async function importKey(
 ): Promise<GuestCryptoKey> {
   const name = algorithmName(algorithm);
   const usages = [...keyUsages];
+  if (format === 'jwk' && name === 'RSASSA-PKCS1-V1_5') {
+    return importRsaPublicKey(keyData as JsonWebKey, algorithm, extractable, usages);
+  }
   if (format !== 'raw') throw notSupported(`importKey format ${format} is not supported`);
   const bytes = toBytes(keyData);
   if (name === 'HMAC') {
@@ -215,6 +282,7 @@ async function importKey(
 async function exportKey(format: string, key: GuestCryptoKey): Promise<ArrayBuffer> {
   if (format !== 'raw') throw notSupported(`exportKey format ${format} is not supported`);
   const cryptoKey = asKey(key);
+  if (cryptoKey.kind === 'rsa-public') throw notSupported('RSA raw export is not supported');
   if (cryptoKey.kind === 'ecdh-public') return toArrayBuffer(cryptoKey.bytes);
   if (!cryptoKey.extractable) throw operationError('key is not extractable');
   return toArrayBuffer(cryptoKey.bytes);
@@ -317,6 +385,11 @@ async function verify(
   signature: BufferSource,
   data: BufferSource,
 ): Promise<boolean> {
+  if (algorithmName(algorithm) === 'RSASSA-PKCS1-V1_5') {
+    const rsa = rsaKeys.get(key);
+    if (!rsa || !key.usages.includes('verify')) throw invalidAccess('RSA verification');
+    return PKCS1_SHA256.verify(rsa, toBytes(data), toBytes(signature));
+  }
   const expected = new Uint8Array(await sign(algorithm, key, data));
   const actual = toBytes(signature);
   if (expected.length !== actual.length) return false;

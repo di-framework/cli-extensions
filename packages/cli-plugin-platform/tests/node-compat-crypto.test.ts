@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test';
-import { createHash as nodeCreateHash, createHmac as nodeCreateHmac } from 'node:crypto';
+import {
+  generateKeyPairSync,
+  createHash as nodeCreateHash,
+  createHmac as nodeCreateHmac,
+  sign as nodeSign,
+} from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -55,6 +60,30 @@ afterEach(() => {
 });
 
 describe('node:crypto overlay', () => {
+  it('imports RS256 public JWKs and verifies only the signed bytes', async () => {
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const jwk = { ...publicKey.export({ format: 'jwk' }) };
+    const alg = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
+    const data = new TextEncoder().encode('header.claims');
+    const sig = nodeSign('sha256', data, privateKey);
+    const key = await subtle.importKey('jwk', jwk, alg, false, ['verify']);
+    expect(await subtle.verify(alg, key, sig, data)).toBe(true);
+    expect(await subtle.verify(alg, key, sig.subarray(1), data)).toBe(false);
+    data[0] = (data[0] ?? 0) ^ 1;
+    expect(await subtle.verify(alg, key, sig, data)).toBe(false);
+    for (const overrides of [
+      { alg: 'PS256' },
+      { d: 'AQAB' },
+      { use: 'enc' },
+      { key_ops: [] },
+      { e: 'AA' },
+      { n: '!' },
+    ]) {
+      await expect(
+        subtle.importKey('jwk', { ...jwk, ...overrides }, alg, false, ['verify']),
+      ).rejects.toThrow();
+    }
+  });
   // Every expectation below was checked against Node v22.23.2.
   it('validates getRandomBytes size like Node before lowering it as a u64 BigInt', () => {
     expect(guestGetRandomBytes(3).length).toBe(3);

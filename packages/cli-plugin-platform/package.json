@@ -39,19 +39,21 @@
     }
   },
   "dependencies": {
+    "@babel/core": "7.29.7",
+    "@babel/plugin-transform-async-to-generator": "7.29.7",
     "@bytecodealliance/jco": "1.33.0",
+    "@di-framework/actors": "^5",
     "@di-framework/cli-extension": "^5",
     "@di-framework/componentize-qjs": "0.4.4-di.5",
+    "@di-framework/platform": "^6",
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
+    "@scure/base": "2.4.0",
+    "micro-rsa-dsa-dh": "0.4.0",
     "rolldown": "1.2.8",
     "typescript": "^5",
-    "unenv": "2.0.0-rc.24",
-    "@babel/core": "7.29.7",
-    "@babel/plugin-transform-async-to-generator": "7.29.7",
-    "@di-framework/actors": "^5",
-    "@di-framework/platform": "^6"
+    "unenv": "2.0.0-rc.24"
   },
   "peerDependencies": {
     "typescript": "^5"

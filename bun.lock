@@ -15,7 +15,7 @@
     },
     "packages/cli-plugin-ai": {
       "name": "@di-framework/cli-plugin-ai",
-      "version": "6.1.1",
+      "version": "6.3.0",
       "dependencies": {
         "@di-framework/ai-utils": "^6",
         "@di-framework/cli-extension": "^6",
@@ -26,7 +26,7 @@
     },
     "packages/cli-plugin-platform": {
       "name": "@di-framework/cli-plugin-platform",
-      "version": "6.1.1",
+      "version": "6.3.0",
       "dependencies": {
         "@babel/core": "7.29.7",
         "@babel/plugin-transform-async-to-generator": "7.29.7",
@@ -38,6 +38,8 @@
         "@noble/ciphers": "2.4.0",
         "@noble/curves": "2.4.0",
         "@noble/hashes": "2.4.0",
+        "@scure/base": "2.4.0",
+        "micro-rsa-dsa-dh": "0.4.0",
         "rolldown": "1.2.8",
         "typescript": "^5",
         "unenv": "2.0.0-rc.24",
@@ -524,6 +526,8 @@
 
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.0.1", "", {}, "sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw=="],
 
+    "@scure/base": ["@scure/base@2.4.0", "", {}, "sha512-thZ1TuJwFwBblOhgsjDKvvGirBxNp+wSvY/DR6tJBJOTDhdAAcHJ8Vbr2eFnqaxeca4+t0i9KBf+uHYGWwZORg=="],
+
     "@sigstore/bundle": ["@sigstore/bundle@4.0.0", "", { "dependencies": { "@sigstore/protobuf-specs": "^0.5.0" } }, "sha512-NwCl5Y0V6Di0NexvkTqdoVfmjTaQwoLM236r89KEojGmq/jMls8S+zb7yOwAPdXvbwfKDlP+lmXgAL4vKSQT+A=="],
 
     "@sigstore/core": ["@sigstore/core@3.2.1", "", {}, "sha512-qRsxPnCrbC/puegGxKuynfnxgLiHqWStrSjxkoB4YKqq3Z3s4cyZyj42ZdWFAEblNP65C+rBH8EuREHIXoi83g=="],
@@ -921,6 +925,8 @@
     "merge-descriptors": ["merge-descriptors@2.0.0", "", {}, "sha512-Snk314V5ayFLhp3fkUREub6WtjBfPdCPY1Ln8/8munuLuiYhsABgBVWsozAG+MWMbVEvcdcpbi9R7ww22l9Q3g=="],
 
     "merge-stream": ["merge-stream@2.0.0", "", {}, "sha512-abv/qOcuPfk3URPfDzmZU1LKmuw8kT+0nIHvKrKgFrwifol/doWcdA4ZqsWQ8ENrFKkd67Mfpo/LovbIUsbt3w=="],
+
+    "micro-rsa-dsa-dh": ["micro-rsa-dsa-dh@0.4.0", "", { "dependencies": { "@noble/ciphers": "2.4.0", "@noble/hashes": "2.4.0" } }, "sha512-zh9zNiN0StmCiUHz7Tp2Cb+7zQP45rvkvdlXknYQd648J9DEiTKO+UphzlECZKXHHt+s1EXaR5urncl7gpu5zw=="],
 
     "mime-db": ["mime-db@1.54.0", "", {}, "sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ=="],
 
