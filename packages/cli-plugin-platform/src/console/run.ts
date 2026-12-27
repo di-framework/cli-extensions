@@ -108,7 +108,9 @@ export async function runWasmcloudConsole(
   const manifest = loadDeployManifest(deps.cwd(), deps.env);
   const tenant = selectConsoleTenant(manifest, options.target);
   const connection = await resolveConnection(tenant, manifest.workspaceRoot, manifest.path, deps);
-  const identity = tenantIdentity(connection.hostgroup, tenant.name);
+  // One value feeds both the identity and the banner, so they cannot disagree.
+  const hostgroup = connection.hostgroup ?? tenant.hostgroup;
+  const identity = tenantIdentity(hostgroup, tenant.name);
   const server = await startConsoleServer({
     host: options.host,
     port: options.port,
@@ -118,7 +120,7 @@ export async function runWasmcloudConsole(
     io,
   });
   live.write(
-    `Console listening on ${server.url}\nScoped to tenant ${identity.tenant} on host group ${tenant.hostgroup}.\nThe tenant credential stays in this process.\n`,
+    `Console listening on ${server.url}\nScoped to tenant ${identity.tenant} on host group ${hostgroup}.\nThe tenant credential stays in this process.\n`,
   );
   await new Promise<void>((resolve) => {
     const stop = () => {

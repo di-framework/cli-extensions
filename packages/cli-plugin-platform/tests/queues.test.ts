@@ -100,7 +100,9 @@ export class IndirectWorker {
     expect(isQueueWorkerProject(project, handlers)).toBe(false);
     chmodSync(locked, 0o000);
     try {
-      expect(isQueueWorkerProject(project, handlers)).toBe(true);
+      // Root reads a mode-000 file, so the controller is still found there.
+      const runsAsRoot = process.getuid?.() === 0;
+      expect(isQueueWorkerProject(project, handlers)).toBe(!runsAsRoot);
     } finally {
       chmodSync(locked, 0o644);
     }
