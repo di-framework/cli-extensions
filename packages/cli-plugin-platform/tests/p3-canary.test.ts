@@ -111,7 +111,7 @@ world application {
     expect(result.exitCode).toBe(0);
   }, 60_000);
 
-  it('records that imported async funcs still mismatch the qjs linker', async () => {
+  it('componentizes imported async funcs with stock jco (componentize-qjs 0.5+)', async () => {
     const captured = await DEFAULT_DEPS.runCaptured(
       requireNodeBinary(DEFAULT_DEPS.nodeBinaryPath()),
       [
@@ -129,8 +129,8 @@ world application {
       ],
       { cwd: FIXTURE },
     );
-    expect(captured.exitCode).not.toBe(0);
-    expect(`${captured.stdout}\n${captured.stderr}`).toContain('type mismatch with async');
+    expect(`${captured.stdout}\n${captured.stderr}`).not.toContain('type mismatch with async');
+    expect(captured.exitCode).toBe(0);
   }, 60_000);
 
   it('componentizes imported async funcs with a wasmtime-48 qjs CLI', async () => {

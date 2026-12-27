@@ -1,6 +1,6 @@
 import { Bullseye, PageSection, Spinner } from '@patternfly/react-core';
 import { observer } from 'mobx-react-lite';
-import type { JSX } from 'react';
+import type { ComponentType, JSX } from 'react';
 import { ApplicationHeader } from './ApplicationHeader';
 import { ErrorAlert } from './ErrorAlert';
 import { useStore } from './StoreContext';
@@ -13,7 +13,7 @@ import { SecretsTab } from './tabs/SecretsTab';
 import { SignalsTab } from './tabs/SignalsTab';
 import type { ApplicationTab } from './types';
 
-const TAB_VIEWS: Record<ApplicationTab, () => JSX.Element | null> = {
+const TAB_VIEWS: Record<ApplicationTab, ComponentType> = {
   overview: OverviewTab,
   routes: RoutesTab,
   environment: EnvironmentTab,

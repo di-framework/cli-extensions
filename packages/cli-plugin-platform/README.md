@@ -106,9 +106,9 @@ to the guest world only when the bundle actually uses them; they are runtime WAS
 and decryption streams. `node:https` supplies HTTP/1.1 `request` / `get` and an Agent
 that carries connection options; requests wait for verified `secureConnect` before sending.
 `child_process` stays an unenv mock. Config files from the project (`*.json` / `*.yaml` / `*.toml` / `.env`) are
-seeded into that filesystem at componentize time. Do not put secrets in those files. Stock jco 1.32.1 / componentize-qjs 0.4.4 uses wasmtime 47,
+seeded into that filesystem at componentize time. Do not put secrets in those files. Stock jco up to 1.33 / componentize-qjs 0.4 uses wasmtime 47,
 which stubs unknown imports with sync `func_new` and fails at wizer with
-`type mismatch with async`. Sync imports such as `wasi:config@0.2.0-rc.1` also
+`type mismatch with async`; jco 1.43 / componentize-qjs 0.5 no longer does. Sync imports such as `wasi:config@0.2.0-rc.1` also
 componentize with stock jco and run on `wasmtime serve -S config`. Build state
 lives in the disposable `.di-framework/` directory.
 
@@ -285,13 +285,13 @@ builds, application Services, or WorkloadDeployments. The defaults are Kubernete
 
 The CLI reads a small output contract from `pulumi stack output --json`:
 
-| Output | Required | Meaning |
-| --- | --- | --- |
-| `kubeconfig` | yes | kubeconfig YAML or a filesystem path |
-| `namespace` | yes | Kubernetes namespace for workloads |
-| `registry` | yes | legacy string shorthand, or `{ push, pull, insecure }` transport object |
-| `context` | no | kubectl context |
-| `endpoints.http` / `endpoints.kubernetes` / `endpoints.registry` | no | optional URLs |
+| Output                                                           | Required | Meaning                                                                 |
+| ---------------------------------------------------------------- | -------- | ----------------------------------------------------------------------- |
+| `kubeconfig`                                                     | yes      | kubeconfig YAML or a filesystem path                                    |
+| `namespace`                                                      | yes      | Kubernetes namespace for workloads                                      |
+| `registry`                                                       | yes      | legacy string shorthand, or `{ push, pull, insecure }` transport object |
+| `context`                                                        | no       | kubectl context                                                         |
+| `endpoints.http` / `endpoints.kubernetes` / `endpoints.registry` | no       | optional URLs                                                           |
 
 Provision and tear down that stack explicitly (add the target name, positionally or with
 `--target`, when it is not the `default-target`):
@@ -326,6 +326,7 @@ refuses any key that is neither the CLI's nor declared.
 **Once app keys exist, the app's tooling owns the control token.** A tenant developer cannot
 read the Secret, so the tooling cannot keep the CLI's token value. It replaces the whole Secret
 with:
+
 - its own values;
 - a freshly minted, non-empty `DI_CONTROL_TOKEN` (for example 32 random bytes, base64url);
 - `DI_CONTROL_IDENTITY` set to the workload name.
@@ -494,16 +495,19 @@ ports and removes its scoped platform resources in a `finally` cleanup.
 The wasmCloud plugin natively integrates virtual actors from `@di-framework/actors` into WebAssembly components and Kubernetes deployments.
 
 ### 1. Build-Time Actor Scanning & Dispatch Generation
+
 - **Static Discovery**: During `di-framework platform build`, source files are scanned for `@Actor` and `@ActorMethod` decorators using TypeScript AST analysis.
 - **Dispatch Module Generation**: The build generates `.di-framework/actors.js` which explicitly imports actor classes, registers them with `ActorRuntime`, sets up `SqliteActorStorage`, and exports `dispatchActorInvocation`. This prevents registered actors and their methods from being eliminated by Rolldown tree-shaking.
 - **Private Invocations**: Invocations are delivered privately via `/_actors/invoke` or private service bindings without exposing public HTTP routes.
 
 ### 2. Runtime Execution Model
+
 - **Activation & Scheduling**: Actor activations live in-memory within the host component instance. Per-actor mailbox queues asynchronously serialize calls to the same actor identity (`namespace:actorName:actorKey`) while allowing distinct actors to execute concurrently.
 - **Host Storage Capabilities**: Persistent storage is bound via host capabilities (filesystem volume mount at `/data/actors`, configured via `ACTOR_STORAGE_DIR`). Each actor has an isolated SQLite database file with single-writer process file locking.
 - **Transactions & Migrations**: Method invocations execute within actor-scoped transactions that commit on success and roll back on errors. Schema migrations run automatically before an actor's first activation; migration failures reject activation before calls can proceed.
 
 ### 3. Deployment & Operating Safety Constraints
+
 - **Single-Host Constraint**: To ensure data consistency and prevent database split-brain with SQLite file locking, actor workloads enforce `replicas: 1`. Accidental configurations with `replicas > 1` are rejected with `WASMCLOUD_ACTORS_REPLICA_CONSTRAINT`.
 - **Persistent Volumes**: Generated manifests provision a Kubernetes `PersistentVolumeClaim` mounted at `/data/actors`.
 - **Upgrade & Drain Behavior**: The workload uses Kubernetes rollout `strategy: { type: "Recreate" }`, guaranteeing that the terminating pod drains active calls and releases SQLite locks before the new version activates and executes pending migrations.
@@ -634,13 +638,13 @@ import { open } from 'di-framework:pglite/database@0.2.0';
 const db = open(process.env.DI_PGLITE_DATA_DIR ?? '/data/pglite', undefined);
 ```
 
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `image` | required unless `wasm` is set | `<repository>@sha256:<digest>`, the manifest digest the platform publish job records. Tags are refused because they move. |
-| `wasm` | none | A local provider build inside the project (symlinks resolved), used instead of `image` for offline development. Unverified; see below. |
-| `storageMount` | `/data` | Guest preopen of the workload's persistent directory. Tenant targets accept `/data` or `/data/actors`. |
-| `dataDir` | `<storageMount>/pglite` | Database root, at or under `storageMount`. The guest receives it as `DI_PGLITE_DATA_DIR`. |
-| `encryption` | none | `{ "image": "ghcr.io/di-framework/pglite-encfs@sha256:<digest>" }` (or a local `wasm`): encrypt the data directory at rest; see [Encryption at rest](#encryption-at-rest). |
+| Field          | Default                       | Meaning                                                                                                                                                                    |
+| -------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `image`        | required unless `wasm` is set | `<repository>@sha256:<digest>`, the manifest digest the platform publish job records. Tags are refused because they move.                                                  |
+| `wasm`         | none                          | A local provider build inside the project (symlinks resolved), used instead of `image` for offline development. Unverified; see below.                                     |
+| `storageMount` | `/data`                       | Guest preopen of the workload's persistent directory. Tenant targets accept `/data` or `/data/actors`.                                                                     |
+| `dataDir`      | `<storageMount>/pglite`       | Database root, at or under `storageMount`. The guest receives it as `DI_PGLITE_DATA_DIR`.                                                                                  |
+| `encryption`   | none                          | `{ "image": "ghcr.io/di-framework/pglite-encfs@sha256:<digest>" }` (or a local `wasm`): encrypt the data directory at rest; see [Encryption at rest](#encryption-at-rest). |
 
 The build pulls the provider with `oras`: `oras manifest fetch`, then `oras blob fetch` of the
 manifest's single `application/wasm` layer. It checks that the manifest hashes to the pinned
@@ -750,7 +754,7 @@ host.
 Give each database one owner. Members of one implicit workload share one storage directory,
 mounted at each member's own `storageMount`. So `/data/pglite` under a `/data` mount and
 `/data/actors/pglite` under a `/data/actors` mount are the same database. Members that both embed
-PGlite need different `dataDir` values *relative to `storageMount`*. `platform deploy` refuses a
+PGlite need different `dataDir` values _relative to `storageMount`_. `platform deploy` refuses a
 workload where two members resolve to the same root (`WASMCLOUD_PGLITE_DATA_DIR_CONFLICT`).
 
 `platform dev` composes the provider but does not support PGlite yet. It mounts no storage

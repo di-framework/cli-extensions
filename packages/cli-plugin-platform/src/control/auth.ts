@@ -7,8 +7,7 @@ export type ControlIdentity = {
 };
 
 export type ControlAuthResult =
-  | { ok: true; identity: ControlIdentity }
-  | { ok: false; status: number; error: string };
+  { ok: true; identity: ControlIdentity } | { ok: false; status: number; error: string };
 
 /** Unconfigured local/dev only (never a deployed workload). Never includes `admin`. */
 const ANONYMOUS_IDENTITY: ControlIdentity = { id: 'anonymous', token: '', roles: ['invoke'] };

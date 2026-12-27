@@ -86,10 +86,4 @@ export type ActivityStatus = 'success' | 'info' | 'warning' | 'danger';
 export type Section = 'dashboard' | 'applications' | 'backing-services';
 
 export type ApplicationTab =
-  | 'overview'
-  | 'routes'
-  | 'environment'
-  | 'secrets'
-  | 'bindings'
-  | 'logs'
-  | 'signals';
+  'overview' | 'routes' | 'environment' | 'secrets' | 'bindings' | 'logs' | 'signals';
