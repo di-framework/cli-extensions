@@ -86,8 +86,9 @@ export type WasmcloudDeps = {
   /**
    * Optional componentize-qjs CLI built against wasmtime 48+ with
    * `concurrency_support`. Resolved from `DI_FRAMEWORK_COMPONENTIZE_QJS`,
-   * `@di-framework/componentize-qjs`, or `PATH`. Stock jco 1.32.1 uses
-   * wasmtime 47, which cannot stub imported `async func`s during wizer.
+   * `@di-framework/componentize-qjs`, or `PATH`. Stock jco up to 1.33 uses
+   * wasmtime 47, which cannot stub imported `async func`s during wizer; jco
+   * 1.43 (componentize-qjs 0.5) can.
    */
   componentizeQjsPath(): string | undefined;
   /** jco needs real Node.js; it uses node internals Bun does not implement. */

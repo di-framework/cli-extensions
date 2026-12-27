@@ -41,7 +41,7 @@
   "dependencies": {
     "@babel/core": "7.29.7",
     "@babel/plugin-transform-async-to-generator": "7.29.7",
-    "@bytecodealliance/jco": "1.33.0",
+    "@bytecodealliance/jco": "1.43.0",
     "@di-framework/actors": "^5",
     "@di-framework/cli-extension": "^5",
     "@di-framework/componentize-qjs": "0.4.4-di.5",

@@ -7,13 +7,7 @@ import { asWitIdentifier, type WasmcloudProject } from './project';
 import type { WitRequirement } from './wit';
 
 export type BindingKind =
-  | 'Postgres'
-  | 'KeyValue'
-  | 'Blobstore'
-  | 'Messaging'
-  | 'Config'
-  | 'Secrets'
-  | 'OutgoingHttp';
+  'Postgres' | 'KeyValue' | 'Blobstore' | 'Messaging' | 'Config' | 'Secrets' | 'OutgoingHttp';
 
 export type CatalogEntry = {
   kind: BindingKind;

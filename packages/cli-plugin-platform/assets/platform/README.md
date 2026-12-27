@@ -19,11 +19,11 @@ manager install and does not need to belong to a root workspace.
 
 The safe high defaults bind only to `127.0.0.1`:
 
-| Pulumi setting | Default | Purpose |
-| --- | ---: | --- |
-| `apiPort` | `26443` | Kubernetes API |
+| Pulumi setting | Default | Purpose                      |
+| -------------- | ------: | ---------------------------- |
+| `apiPort`      | `26443` | Kubernetes API               |
 | `registryPort` | `25000` | host-side ORAS push endpoint |
-| `httpPort` | `28180` | wasmCloud HTTP entrypoint |
+| `httpPort`     | `28180` | wasmCloud HTTP entrypoint    |
 
 Each must be a distinct integer from 1024 through 65535. Override one before
 deployment from this directory, for example:
@@ -66,18 +66,18 @@ values. Changing mirrors later requires destroying and redeploying the platform.
 
 ## Output contract
 
-| Output | Meaning |
-| --- | --- |
-| `schemaVersion` | output contract version (`2`) |
-| `kubeconfig` | absolute path to a generated mode-0600 kubeconfig |
-| `namespace` | Kubernetes namespace (`wasmcloud`) |
-| `registry.push` | host-side registry URL used by ORAS |
-| `registry.pull` | cluster-side registry address used by workloads |
-| `registry.insecure` | whether ORAS must use plain HTTP |
-| `endpoints.kubernetes` | loopback API server URL |
-| `endpoints.registry` | loopback registry URL |
-| `endpoints.http` | loopback HTTP URL |
-| `kubeconfigs` | secret: `{ [tenant]: { [user]: kubeconfig } }`, one per user membership |
+| Output                 | Meaning                                                                 |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `schemaVersion`        | output contract version (`2`)                                           |
+| `kubeconfig`           | absolute path to a generated mode-0600 kubeconfig                       |
+| `namespace`            | Kubernetes namespace (`wasmcloud`)                                      |
+| `registry.push`        | host-side registry URL used by ORAS                                     |
+| `registry.pull`        | cluster-side registry address used by workloads                         |
+| `registry.insecure`    | whether ORAS must use plain HTTP                                        |
+| `endpoints.kubernetes` | loopback API server URL                                                 |
+| `endpoints.registry`   | loopback registry URL                                                   |
+| `endpoints.http`       | loopback HTTP URL                                                       |
+| `kubeconfigs`          | secret: `{ [tenant]: { [user]: kubeconfig } }`, one per user membership |
 
 ## Lifecycle
 
@@ -109,7 +109,6 @@ project/stack scope, along with the generated kubeconfig. It refuses to adopt
 or replace an already-existing container, network, or volume with the same name. Teardown
 uses the `kubectl` bundled in the scoped k0s container, so no host-side
 `kubectl` installation is needed for platform lifecycle commands.
-
 
 ## Users and tenants
 
