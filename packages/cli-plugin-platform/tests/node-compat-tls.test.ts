@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_DEPS } from '../src/deps';
 import { hostInterfacesFromRequirements } from '../src/host-interface';
+import type { WasiTcpSocket } from '../src/node-compat/wasi-sockets';
 import { renderWorldWit, runtimeRequirementsFromJavaScript } from '../src/wit';
 import * as clocks from './memory-wasi-clocks';
 import { resetMemorySockets, resolveAddresses, TcpSocket, UdpSocket } from './memory-wasi-sockets';
@@ -208,7 +209,153 @@ describe('host TLS client', () => {
   });
 });
 
+describe('host TLS client failures', () => {
+  it('fails when the transport closes before it connects', async () => {
+    const never = () => new Promise<never>(() => {});
+    const stalled: WasiTcpSocket = {
+      bind: never,
+      connect: never,
+      listen: never,
+      send: never,
+      receive: never,
+      getLocalAddress: never,
+      getRemoteAddress: never,
+    };
+    const raw = new net.Socket();
+    raw.native = stalled;
+    raw.connect(443, '10.0.0.1');
+    expect(raw.connecting).toBe(true);
+    const socket = tls.connect({ socket: raw, servername: 'stalled.test' });
+    const error = new Promise<Error>((resolve) => socket.once('error', resolve));
+    await tick();
+    raw.destroy();
+    expect((await error).message).toBe('TLS socket closed before secure connection');
+    expect(socket.authorized).toBe(false);
+    expect(socket.authorizationError?.message).toBe('TLS socket closed before secure connection');
+    expect(socket.destroyed).toBe(true);
+    expect(names).toEqual([]);
+  });
+
+  it('refuses a socket that is neither connecting nor open', async () => {
+    const socket = tls.connect({ socket: new net.Socket(), servername: 'closed.test' });
+    const error = await new Promise<Error>((resolve) => socket.once('error', resolve));
+    expect(error.message).toBe('TLS requires an open socket');
+    expect(socket.destroyed).toBe(true);
+    expect(names).toEqual([]);
+  });
+
+  it('rejects a host stream result that is not a [stream, completion] pair', async () => {
+    const server = echoServer();
+    const receive = Connector.prototype.receive;
+    Connector.prototype.receive = function receiveWithoutCompletion(
+      this: Connector,
+      input: AsyncIterable<Uint8Array>,
+    ) {
+      this.receiveSet = true;
+      return [this.translate(input)] as unknown as ReturnType<typeof receive>;
+    };
+    try {
+      const socket = tls.connect(server.address()?.port ?? 0, '127.0.0.1');
+      let secure = false;
+      socket.on('secureConnect', () => {
+        secure = true;
+      });
+      const error = await new Promise<Error>((resolve) => socket.once('error', resolve));
+      expect(error.message).toBe('Invalid wasi:tls stream result');
+      expect(secure).toBe(false);
+      expect(socket.destroyed).toBe(true);
+    } finally {
+      Connector.prototype.receive = receive;
+      server.close();
+    }
+  });
+
+  it('fails the socket when the outgoing ciphertext stream breaks', async () => {
+    const server = echoServer();
+    const send = Connector.prototype.send;
+    Connector.prototype.send = function sendBroken(this: Connector) {
+      this.sendSet = true;
+      return [
+        {
+          [Symbol.asyncIterator]: () => ({
+            next: () => Promise.reject(new Error('ciphertext stream failed')),
+          }),
+        },
+        completion(),
+      ] as unknown as ReturnType<typeof send>;
+    };
+    try {
+      const socket = tls.connect(server.address()?.port ?? 0, '127.0.0.1');
+      const error = await new Promise<Error>((resolve) => socket.once('error', resolve));
+      expect(error.message).toBe('ciphertext stream failed');
+      expect(socket.destroyed).toBe(true);
+    } finally {
+      Connector.prototype.send = send;
+      server.close();
+    }
+  });
+
+  it('rejects writes after end through the callback, or as an error without one', async () => {
+    const server = echoServer();
+    const socket = tls.connect(server.address()?.port ?? 0, '127.0.0.1');
+    await new Promise((resolve) => socket.once('secureConnect', resolve));
+    const errors: Error[] = [];
+    socket.on('error', (error) => errors.push(error));
+    socket.end();
+    const reported = new Promise<Error | null | undefined>((resolve) => {
+      expect(socket.write('late', resolve)).toBe(false);
+    });
+    expect(await reported).toMatchObject({
+      message: 'write after end',
+      code: 'ERR_STREAM_WRITE_AFTER_END',
+    });
+    expect(errors).toEqual([]);
+    const encoded = new Promise<Error | null | undefined>((resolve) => {
+      expect(socket.write('late', 'utf8', resolve)).toBe(false);
+    });
+    expect(await encoded).toMatchObject({ code: 'ERR_STREAM_WRITE_AFTER_END' });
+
+    const unhandled = tls.connect(server.address()?.port ?? 0, '127.0.0.1');
+    await new Promise((resolve) => unhandled.once('secureConnect', resolve));
+    const failures: Error[] = [];
+    unhandled.on('error', (error) => failures.push(error));
+    unhandled.end();
+    expect(unhandled.write('late')).toBe(false);
+    expect(failures).toEqual([
+      expect.objectContaining({ message: 'write after end', code: 'ERR_STREAM_WRITE_AFTER_END' }),
+    ]);
+    expect(unhandled.destroyed).toBe(true);
+    server.close();
+  });
+});
+
 describe('HTTPS over host TLS', () => {
+  it('sends URL credentials as Basic authorization', () => {
+    const req = https.request('https://ali%20ce:p%40ss@localhost:8443/private?x=1');
+    expect(req.getHeader('authorization')).toBe(
+      `Basic ${Buffer.from('ali ce:p@ss').toString('base64')}`,
+    );
+    expect(req.getHeader('host')).toBe('localhost:8443');
+    expect(req.path).toBe('/private?x=1');
+    req.destroy();
+    const anonymous = https.request('https://localhost/public');
+    expect(anonymous.getHeader('authorization')).toBeUndefined();
+    anonymous.destroy();
+  });
+
+  it('emits timeout on the request when the timeout option elapses', async () => {
+    const server = net.createServer(() => {});
+    server.listen(0, '127.0.0.1');
+    const req = https.get({ host: '127.0.0.1', port: server.address()?.port, timeout: 5 });
+    req.on('error', () => {});
+    const started = Date.now();
+    await new Promise<void>((resolve) => req.once('timeout', resolve));
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(req.socket?.destroyed).toBe(false);
+    req.destroy();
+    server.close();
+  });
+
   it('reports a TLS stream failure after the request is sent exactly once', async () => {
     let fail!: (result: unknown) => void;
     const done = new Promise((resolve) => {

@@ -524,6 +524,65 @@ describe('console catalog', () => {
   });
 });
 
+describe('remembered routes', () => {
+  const httpInterface = (config: Record<string, string>) => ({
+    namespace: 'wasi',
+    package: 'http',
+    interfaces: ['handler'],
+    config,
+  });
+
+  it('drops remembered entries that are not a valid host and path', () => {
+    const document = managed('filtered', {
+      metadata: {
+        annotations: {
+          'di-framework.dev/routes-off': JSON.stringify([
+            null,
+            'filtered',
+            ['filtered', '/'],
+            { host: 7, path: '/' },
+            { host: 'filtered' },
+            { host: 'not a host', path: '/' },
+            { host: 'filtered', path: 'relative' },
+            { host: 'filtered', path: '/kept' },
+          ]),
+        },
+      },
+      spec: { template: { spec: { components: [{ name: 'filtered' }] } } },
+    });
+    expect(summarizeApplications([document])[0]?.routes).toEqual([
+      { id: routeId('filtered', '/kept'), host: 'filtered', path: '/kept', enabled: false },
+    ]);
+  });
+
+  it('does not remember a route twice when it is turned off again', () => {
+    const remembered = JSON.stringify([{ host: 'twice.example', path: '/' }]);
+    const document = managed('twice', {
+      metadata: { annotations: { 'di-framework.dev/routes-off': remembered } },
+      spec: {
+        template: {
+          spec: {
+            hostInterfaces: [httpInterface({ host: 'twice', 'host-aliases': 'twice.example' })],
+          },
+        },
+      },
+    });
+    const change = planRouteUpdate([document], routeId('twice.example'), false);
+    expect(change.ops).toEqual([
+      {
+        op: 'replace',
+        path: '/spec/template/spec/hostInterfaces/0/config',
+        value: { host: 'twice' },
+      },
+      {
+        op: 'replace',
+        path: '/metadata/annotations/di-framework.dev~1routes-off',
+        value: remembered,
+      },
+    ]);
+  });
+});
+
 function routeId(host: string, path = '/'): string {
   return Buffer.from(`${host}\n${path}`).toString('base64url');
 }

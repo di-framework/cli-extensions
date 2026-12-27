@@ -28,7 +28,8 @@ export function parseToml(source: string): Record<string, unknown> {
       if (header === '' || header.startsWith('[')) {
         throw new TomlParseError(`Array tables are not supported: ${line}`, lineNumber);
       }
-      current = ensureTable(root, splitDottedKeys(header, lineNumber), lineNumber);
+      const table = splitDottedKeys(header, lineNumber);
+      current = ensureTable(root, [...table.parents, table.last], lineNumber);
       continue;
     }
 
@@ -105,7 +106,13 @@ function findUnquotedEquals(line: string): number {
   return -1;
 }
 
-function splitDottedKeys(header: string, lineNumber: number): string[] {
+/** A dotted key split into its parent tables and its final segment, which is never empty. */
+interface DottedKey {
+  readonly parents: readonly string[];
+  readonly last: string;
+}
+
+function splitDottedKeys(header: string, lineNumber: number): DottedKey {
   const keys: string[] = [];
   let current = '';
   let inQuote = false;
@@ -127,8 +134,7 @@ function splitDottedKeys(header: string, lineNumber: number): string[] {
   if (inQuote || current === '') {
     throw new TomlParseError(`Invalid dotted key: ${header}`, lineNumber);
   }
-  keys.push(current);
-  return keys;
+  return { parents: keys, last: current };
 }
 
 function ensureTable(
@@ -155,17 +161,13 @@ function ensureTable(
 
 function setValue(
   table: Record<string, unknown>,
-  keys: readonly string[],
+  { parents, last }: DottedKey,
   value: unknown,
   lineNumber: number,
 ): void {
-  const last = keys[keys.length - 1];
-  if (last === undefined) {
-    throw new TomlParseError('Missing key', lineNumber);
-  }
-  const parent = keys.length === 1 ? table : ensureTable(table, keys.slice(0, -1), lineNumber);
+  const parent = parents.length === 0 ? table : ensureTable(table, parents, lineNumber);
   if (parent[last] !== undefined) {
-    throw new TomlParseError(`Duplicate key "${keys.join('.')}"`, lineNumber);
+    throw new TomlParseError(`Duplicate key "${[...parents, last].join('.')}"`, lineNumber);
   }
   parent[last] = value;
 }

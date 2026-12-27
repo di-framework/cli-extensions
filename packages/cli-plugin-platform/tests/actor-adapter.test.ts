@@ -311,3 +311,26 @@ it('maps ActorRpcDispatcher error names to HTTP status codes', async () => {
     ActorRpcDispatcher.prototype.dispatch = original;
   }
 });
+
+it('maps errors thrown by a custom dispatcher to HTTP status codes', async () => {
+  const { handleActorInvocationRequest } = await import('../src/actor-protocol');
+  for (const [errorName, status] of [
+    ['ActorAuthorizationError', 403],
+    ['ActorDeadlineExceededError', 504],
+    ['ActorNotRegisteredError', 404],
+    ['ActorInvocationBadRequest', 400],
+    ['TypeError', 500],
+  ] as const) {
+    const response = await handleActorInvocationRequest(
+      new Request('http://localhost/_actors/Counter/key/read', { method: 'POST', body: 'null' }),
+      undefined,
+      async () => {
+        throw Object.assign(new Error('dispatch failed'), { name: errorName });
+      },
+    );
+    expect(response.status).toBe(status);
+    const body = await response.json();
+    expect(body.success).toBe(false);
+    expect(body.error.name).toBe(status === 500 ? 'ActorInvocationError' : errorName);
+  }
+});

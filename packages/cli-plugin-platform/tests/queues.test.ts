@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { requirementsForProject } from '../src/build';
+import { loadProject } from '../src/project';
 import { isQueueWorkerProject, parseQueueHandlersInFile } from '../src/queues';
 import { queueProjectRequirements, renderWorldWit } from '../src/wit';
 import { renderWorkloadManifest } from '../src/workload';
-import { makeWorkspace } from './helpers';
+import { makeProject, makeWorkspace } from './helpers';
 
 const REGISTRY = {
   push: 'registry.example.com/team',
@@ -55,6 +56,56 @@ export class ReceiptWorker {
     expect(notifHandler?.className).toBe('ReceiptWorker');
     expect(notifHandler?.methodName).toBe('sendNotification');
     expect(notifHandler?.options).toEqual({});
+  });
+
+  it('ignores decorators whose call target is not a plain or namespaced QueueHandler', () => {
+    const { root } = makeWorkspace();
+    const filePath = join(root, 'indirect.ts');
+    writeFileSync(
+      filePath,
+      `
+import * as queues from '@di-framework/queues';
+import { QueueHandler } from '@di-framework/queues';
+
+export class IndirectWorker {
+  @(QueueHandler)('wrapped')
+  async wrapped() {}
+
+  @queues['QueueHandler']('indexed')
+  async indexed() {}
+
+  @queues.QueueHandler('namespaced')
+  async namespaced() {}
+}
+      `,
+    );
+    expect(parseQueueHandlersInFile(filePath).map((handler) => handler.queueName)).toEqual([
+      'namespaced',
+    ]);
+  });
+
+  it('skips unreadable sources when looking for HTTP controllers', () => {
+    const project = loadProject(makeProject({ name: 'locked-worker', entry: 'src/app.ts' }));
+    const handlers = [
+      {
+        className: 'Worker',
+        methodName: 'handle',
+        queueName: 'jobs',
+        filePath: join(project.projectRoot, 'src', 'worker.ts'),
+        options: {},
+      },
+    ];
+    const locked = join(project.projectRoot, 'src', 'locked.ts');
+    writeFileSync(locked, "@Controller('/locked')\nexport class Locked {}\n");
+    expect(isQueueWorkerProject(project, handlers)).toBe(false);
+    chmodSync(locked, 0o000);
+    try {
+      // Root reads a mode-000 file, so the controller is still found there.
+      const runsAsRoot = process.getuid?.() === 0;
+      expect(isQueueWorkerProject(project, handlers)).toBe(!runsAsRoot);
+    } finally {
+      chmodSync(locked, 0o644);
+    }
   });
 
   it('identifies queue worker projects correctly', () => {

@@ -274,12 +274,8 @@ async function composeComponentProvider(
 function wacTool(deps: WasmcloudDeps): { wac: string; envPath: string } {
   const toolsBin = sqliteToolsBin();
   const envPath = [toolsBin, process.env.PATH ?? ''].filter(Boolean).join(':');
-  const wac =
-    deps.capture('wac', ['--version']) !== undefined
-      ? 'wac'
-      : toolsBin
-        ? join(toolsBin, 'wac')
-        : 'wac';
+  const onPath = deps.capture('wac', ['--version']) !== undefined;
+  const wac = !onPath && toolsBin ? join(toolsBin, 'wac') : 'wac';
   return { wac, envPath };
 }
 

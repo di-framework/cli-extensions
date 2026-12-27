@@ -45,11 +45,28 @@ function digestWithEncoding(bytes: Uint8Array, encoding?: string): string | Uint
   if (typeof Buffer !== 'undefined' && Buffer.isBuffer(buffer)) {
     return buffer.toString(encoding as BufferEncoding);
   }
+  // No Buffer in this runtime: encode the common digest encodings by hand.
   if (encoding === 'hex') return hexEncode(bytes);
-  if (encoding === 'base64' || encoding === 'base64url' || encoding === 'latin1') {
-    return Buffer.from(bytes).toString(encoding);
-  }
+  if (encoding === 'latin1') return String.fromCharCode(...bytes);
+  if (encoding === 'base64') return base64Encode(bytes, BASE64_ALPHABET, true);
+  if (encoding === 'base64url') return base64Encode(bytes, BASE64URL_ALPHABET, false);
   return buffer;
+}
+
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+function base64Encode(bytes: Uint8Array, alphabet: string, pad: boolean): string {
+  let out = '';
+  for (let index = 0; index < bytes.length; index += 3) {
+    const remaining = bytes.length - index;
+    const chunk =
+      ((bytes[index] ?? 0) << 16) | ((bytes[index + 1] ?? 0) << 8) | (bytes[index + 2] ?? 0);
+    out += alphabet.charAt(chunk >> 18) + alphabet.charAt((chunk >> 12) & 63);
+    out += remaining > 1 ? alphabet.charAt((chunk >> 6) & 63) : pad ? '=' : '';
+    out += remaining > 2 ? alphabet.charAt(chunk & 63) : pad ? '=' : '';
+  }
+  return out;
 }
 
 function hexEncode(bytes: Uint8Array): string {

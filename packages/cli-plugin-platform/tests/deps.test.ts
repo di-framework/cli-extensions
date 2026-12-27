@@ -11,6 +11,7 @@ import {
   nativeComponentizeQjsOnPath,
   nodeCompatibilityPlugin,
   resolveComponentizeQjsPath,
+  resolveJcoCliPath,
 } from '../src/deps';
 
 describe('nodeCompatibilityPlugin', () => {
@@ -136,6 +137,10 @@ describe('DEFAULT_DEPS', () => {
       join('node_modules', '@bytecodealliance', 'jco', 'dist', 'jco.js'),
     );
     expect(findJcoEntry(mkdtempSync(join(tmpdir(), 'wasmcloud-nojco-')))).toBeUndefined();
+    // Outside any node_modules tree the CLI is the one next to the module Bun resolves.
+    const resolved = resolveJcoCliPath(mkdtempSync(join(tmpdir(), 'wasmcloud-nojco-')));
+    expect(resolved).toEndWith(join('@bytecodealliance', 'jco', 'dist', 'jco.js'));
+    expect(existsSync(resolved)).toBe(true);
     expect(['string', 'undefined']).toContain(typeof DEFAULT_DEPS.nodeBinaryPath());
     expect(['string', 'undefined']).toContain(typeof DEFAULT_DEPS.componentizeQjsPath());
     expect(DEFAULT_DEPS.assetsDirectory()).toEndWith(join('dist', 'assets'));
@@ -221,6 +226,21 @@ describe('findInstalledComponentizeQjsCli', () => {
     );
     writeFileSync(join(pkgDir, 'bin', 'componentize-qjs'), '#!/bin/sh\n');
     expect(findInstalledComponentizeQjsCli(root, 'linux', 'arm64')).toBeUndefined();
+  });
+
+  it('accepts a package that declares no platform constraints', () => {
+    const root = mkdtempSync(join(tmpdir(), 'wasmcloud-qjs-generic-'));
+    writeFileSync(join(root, 'package.json'), '{}\n');
+    const pkgDir = join(root, 'node_modules', '@di-framework', 'componentize-qjs');
+    mkdirSync(join(pkgDir, 'bin'), { recursive: true });
+    writeFileSync(
+      join(pkgDir, 'package.json'),
+      JSON.stringify({ name: '@di-framework/componentize-qjs', version: '0.4.4-di.2' }),
+    );
+    const bin = join(pkgDir, 'bin', 'componentize-qjs');
+    writeFileSync(bin, '#!/bin/sh\n');
+    expect(findInstalledComponentizeQjsCli(root, 'linux', 'x64')).toBe(bin);
+    expect(findInstalledComponentizeQjsCli(root, 'darwin', 'arm64')).toBe(bin);
   });
 
   it('treats an unreadable platform package.json as matching', () => {

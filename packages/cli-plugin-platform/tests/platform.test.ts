@@ -94,6 +94,25 @@ describe('runWasmcloudPlatformDeploy', () => {
     });
   });
 
+  it('mentions the HTTP entrypoint only when the platform reports one', async () => {
+    const { root, kubeconfig } = makeWorkspace();
+    const deploy = (outputs: string) =>
+      runWasmcloudPlatformDeploy(
+        ['local', '--yes'],
+        captureIo().io,
+        fakeDeps({ cwd: root, capturedStdout: { 'pulumi stack output': outputs } }),
+      );
+    const withEndpoint = await deploy(platformOutputJson(kubeconfig));
+    expect(withEndpoint.text).toBe(
+      "Platform target local is up (stack dev). HTTP entrypoint: http://127.0.0.1:28180 (send the deployed project's configured name as the Host header).",
+    );
+    const outputs = JSON.parse(platformOutputJson(kubeconfig));
+    delete outputs.endpoints;
+    const withoutEndpoint = await deploy(JSON.stringify(outputs));
+    expect(withoutEndpoint.text).toBe('Platform target local is up (stack dev).');
+    expect(withoutEndpoint.data).not.toHaveProperty('endpoints');
+  });
+
   it('refuses to deploy a kubeconfig-only target as a platform', async () => {
     const { root } = makeWorkspace();
     await expect(

@@ -354,6 +354,62 @@ describe('fetch runtime polyfills', () => {
     expect(() => form.append('file', {} as BlobPolyfill)).toThrow(TypeError);
   });
 
+  it('skips multipart parts it cannot name and rejects malformed framing', async () => {
+    const read = (contentType: string, body: string) =>
+      new RequestPolyfill('http://example/upload', {
+        method: 'POST',
+        headers: { 'content-type': contentType },
+        body,
+      }).formData();
+    const parts = [
+      '--bound',
+      'X-Note: no disposition',
+      '',
+      'ignored',
+      '--bound',
+      'Content-Disposition: form-data',
+      '',
+      'unnamed',
+      '--bound',
+      'Content-Disposition: form-data; name="file"; filename="plain.bin"',
+      'not a header line',
+      '',
+      'raw',
+      '--bound--',
+      '',
+    ].join('\r\n');
+    const form = await read('multipart/form-data; boundary=bound', parts);
+    expect([...form.keys()]).toEqual(['file']);
+    const file = form.get('file') as FilePolyfill;
+    expect(file.name).toBe('plain.bin');
+    expect(file.type).toBe('');
+    expect(await file.text()).toBe('raw');
+
+    await expect(
+      read('multipart/form-data; boundary=bound', '--boundContent-Disposition: form-data'),
+    ).rejects.toThrow('multipart/form-data body is malformed');
+    await expect(read('multipart/form-data', parts)).rejects.toThrow(
+      'multipart/form-data body is missing a boundary',
+    );
+    await expect(read('multipart/form-data; boundary=""', parts)).rejects.toThrow(
+      'multipart/form-data body is missing a boundary',
+    );
+  });
+
+  it('rejects a platform FormData whose file is not a guest Blob', () => {
+    const native = new FormData();
+    native.append('text', 'kept');
+    expect(
+      new RequestPolyfill('http://example/upload', { method: 'POST', body: native }).headers.get(
+        'content-type',
+      ),
+    ).toStartWith('multipart/form-data; boundary=');
+    native.append('file', new Blob(['hello']), 'hello.txt');
+    expect(
+      () => new RequestPolyfill('http://example/upload', { method: 'POST', body: native }),
+    ).toThrow('FormData file fields must be Blob or File objects');
+  });
+
   it('picks another multipart boundary when the body contains the first token', async () => {
     const marker = (attempt: number) => {
       const boundary = `----diFormBoundary${attempt.toString(16).padStart(8, '0')}`;
@@ -411,6 +467,12 @@ describe('fetch runtime polyfills', () => {
     }
     class PartialFormData {
       append(): void {}
+    }
+    /** No usable prototype methods, and it cannot be constructed to look for instance ones. */
+    class ThrowingHeaders {
+      constructor() {
+        throw new Error('not constructible here');
+      }
     }
     class CompleteURLSearchParams {
       get(): null {
@@ -470,6 +532,10 @@ describe('fetch runtime polyfills', () => {
       expect(global.Headers).toBe(HeadersPolyfill);
       expect(global.FormData).toBe(FormDataPolyfill);
 
+      global.Headers = ThrowingHeaders;
+      installFetchRuntime();
+      expect(global.Headers).toBe(HeadersPolyfill);
+
       global.URLSearchParams = CompleteURLSearchParams;
       global.Headers = CompleteHeaders;
       global.FormData = CompleteFormData;
@@ -506,6 +572,9 @@ describe('fetch runtime polyfills', () => {
       expect(typeof global.TextEncoder).toBe('function');
       expect(typeof global.URLSearchParams).toBe('function');
       expect(typeof (global.console as { error: unknown }).error).toBe('function');
+      expect(
+        (global.console as { error(...args: unknown[]): unknown }).error('dropped'),
+      ).toBeUndefined();
       (global.console as { log(): void; info(): void; warn(): void; debug(): void }).log();
       (global.console as { info(): void }).info();
       (global.console as { warn(): void }).warn();
