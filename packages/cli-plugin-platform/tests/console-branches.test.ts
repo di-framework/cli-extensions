@@ -376,6 +376,14 @@ describe('console branches', () => {
       deletionPolicy: 'Retain',
     });
     expect(created.name).toBe('orders');
+    expect(created.deletionPolicy).toBe('Retain');
+    const defaulted = await services.create({
+      target: 'development',
+      type: 'keyvalue',
+      name: 'sessions',
+    });
+    expect(defaulted).toMatchObject({ name: 'sessions', type: 'keyvalue', target: 'development' });
+    expect(defaulted).not.toHaveProperty('deletionPolicy');
     expect(await services.delete('development', 'stock')).toMatchObject({
       deletionPolicy: 'Delete',
     });
@@ -505,6 +513,22 @@ describe('console branches', () => {
           })
         ).status,
       ).toBe(404);
+      for (const path of ['/api/applications/greeter/', '/api/applications/greeter//logs']) {
+        const emptySegment = await request(server.port, { path, headers: { cookie: session } });
+        expect(emptySegment.status).toBe(404);
+        expect(JSON.parse(emptySegment.body)).toEqual({ error: 'Not found', code: 'NOT_FOUND' });
+      }
+      const rejectedCreate = await request(server.port, {
+        path: '/api/backing-services',
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({ type: 'postgres', name: 'orders' }),
+      });
+      expect(rejectedCreate.status).toBe(400);
+      expect(JSON.parse(rejectedCreate.body)).toEqual({
+        error: 'bad size',
+        code: 'WASMCLOUD_OTHER',
+      });
       expect(
         (
           await request(server.port, {

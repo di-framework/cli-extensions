@@ -75,6 +75,43 @@ describe('wasmCloud Actor Build & Manifest Generation', () => {
     ]);
   });
 
+  it('skips properties, accessors, and computed members when collecting actor methods', () => {
+    const project = makeProject({
+      'inventory-actor.ts': `
+        import { Actor, ActorMethod } from '@di-framework/actors';
+
+        const dynamic = 'computed';
+
+        @Actor('Inventory')
+        export class InventoryActor {
+          private stock = 0;
+          static readonly limit = 10;
+
+          constructor() {}
+
+          get level(): number { return this.stock; }
+
+          @ActorMethod()
+          async [dynamic](): Promise<number> { return 1; }
+
+          @ActorMethod()
+          async 'quoted name'(): Promise<number> { return 2; }
+
+          @ActorMethod()
+          async restock(amount: number): Promise<number> { return amount; }
+        }
+      `,
+      'index.ts': "export { InventoryActor } from './inventory-actor';",
+    });
+
+    const actors = discoverActors(project);
+    expect(actors).toHaveLength(1);
+    expect(actors[0]?.actorName).toBe('Inventory');
+    expect(actors[0]?.methods).toEqual([
+      { name: 'restock', methodName: 'restock', timeout: undefined },
+    ]);
+  });
+
   it('generates explicit registration and dispatch exports module', () => {
     const project = makeProject({
       'user-actor.ts': `

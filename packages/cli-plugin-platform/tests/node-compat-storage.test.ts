@@ -363,6 +363,15 @@ describe('guest storage under /data', () => {
     fs.appendFileSync('/app/new.txt', 'n');
     expect(fs.readFileSync('/app/config.json', 'utf8')).toBe('{}\n');
     expect(nodeCompatSeed.files['/app/new.txt']).toBe('n');
+    // Positioned reads of an in-memory file accept BigInt positions, including ones past its end.
+    const seeded = fs.openSync('/app/config.json', 'r');
+    const window = new Uint8Array(2);
+    expect(fs.readSync(seeded, window, 0, 2, 1n)).toBe(2);
+    expect(new TextDecoder().decode(window)).toBe('}\n');
+    expect(fs.readSync(seeded, window, 0, 2, 3n)).toBe(0);
+    expect(fs.readSync(seeded, window, 0, 2, 2n ** 60n)).toBe(0);
+    expect(new TextDecoder().decode(window)).toBe('}\n');
+    fs.closeSync(seeded);
     expect(fs.existsSync('/database/x')).toBe(false);
     expect(preopenCalls).toBe(0);
     // The default storage reads the host preopens once, on the first /data path.

@@ -330,6 +330,14 @@ export function findJcoEntry(startDirectory: string): string | undefined {
   return undefined;
 }
 
+/** jco's CLI: the node_modules entry when there is one, else the module Bun resolves. */
+export function resolveJcoCliPath(startDirectory: string): string {
+  return (
+    findJcoEntry(startDirectory) ??
+    join(dirname(fileURLToPath(import.meta.resolve('@bytecodealliance/jco'))), 'jco.js')
+  );
+}
+
 export const DEFAULT_DEPS: WasmcloudDeps = {
   runner: async (command, args, options) => {
     const child = Bun.spawn([command, ...args], {
@@ -439,9 +447,7 @@ export const DEFAULT_DEPS: WasmcloudDeps = {
       await bundle.close();
     }
   },
-  jcoCliPath: () =>
-    findJcoEntry(packageRoot) ??
-    join(dirname(fileURLToPath(import.meta.resolve('@bytecodealliance/jco'))), 'jco.js'),
+  jcoCliPath: () => resolveJcoCliPath(packageRoot),
   componentizeQjsPath: () =>
     resolveComponentizeQjsPath(
       process.env,

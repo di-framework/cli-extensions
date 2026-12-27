@@ -81,4 +81,12 @@ describe('renderGuestsModule', () => {
     expect(source).not.toContain('wasmcloud:postgres/types@0.2.0');
     expect(source).toContain('"user-database": Object.assign({}, guest0, guest1)');
   });
+
+  it('installs an empty guest for a binding that only uses shared WIT types', () => {
+    const source = renderGuestsModule([
+      binding('shared-types', 'wasmcloud:postgres', '0.2.0', ['types'], undefined, 'Postgres'),
+    ]);
+    expect(source).not.toContain('import * as');
+    expect(source).toContain('"shared-types": {},');
+  });
 });

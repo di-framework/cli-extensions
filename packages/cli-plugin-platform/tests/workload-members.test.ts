@@ -252,6 +252,52 @@ export const sync = WorkloadService({ path: '/sync', subscriptions: ['warehouse.
       config: { subscriptions: 'warehouse.stock' },
     });
   });
+  it('ignores unrelated exports and reads the one declared member', () => {
+    const project = member(
+      'mixed',
+      [
+        'export const version = 1;',
+        'export const helper = wrap(() => {});',
+        'export const [first] = [WorkloadComponent];',
+        "export const fetch = WorkloadComponent({ 'path': '/mixed' })(() => {});",
+      ].join('\n'),
+    );
+    expect(project.workloadEntry).toEqual({
+      kind: 'component',
+      exportName: 'fetch',
+      path: '/mixed',
+    });
+  });
+
+  it('rejects options that are not a static object of known properties', () => {
+    expect(() =>
+      member('positional', "export const fetch = WorkloadComponent('/take')(() => {});"),
+    ).toThrow('workload options must be an object literal');
+    expect(() => member('none', 'export const fetch = WorkloadComponent()(() => {});')).toThrow(
+      'workload options must be an object literal',
+    );
+    expect(() =>
+      member(
+        'unknown',
+        "export const fetch = WorkloadComponent({ path: '/take', replicas: 2 })(() => {});",
+      ),
+    ).toThrow('unsupported workload option replicas');
+  });
+
+  it('requires exactly one exported member in the entry module', () => {
+    expect(() => member('empty', 'export const version = 1;')).toThrow(
+      'declare exactly one exported WorkloadComponent or WorkloadService in the entry module',
+    );
+    expect(() =>
+      member(
+        'two',
+        [
+          "export const fetch = WorkloadComponent({ path: '/take' })(() => {});",
+          "export const run = WorkloadService({ path: '/run' })(async () => {});",
+        ].join('\n'),
+      ),
+    ).toThrow('declare exactly one exported WorkloadComponent or WorkloadService');
+  });
 });
 
 it('discovers managed PostgreSQL imports for inferred workload members', () => {

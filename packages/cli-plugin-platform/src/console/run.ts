@@ -65,9 +65,9 @@ export function parseConsoleArgs(args: readonly string[]): ConsoleOptions {
 export function selectConsoleTenant(
   manifest: DeployManifest,
   requested: string | undefined,
-): ExternalTarget {
+): ExternalTarget & { hostgroup: string } {
   const target = resolveTarget(manifest, requested);
-  if (target.kind !== 'external' || target.hostgroup === undefined) {
+  if (target.kind !== 'external' || !target.hostgroup) {
     throw new CommandFailure(
       'WASMCLOUD_CONSOLE_TENANT_REQUIRED',
       `Target "${target.name}" is not a tenant credential. Start the console with a target that sets tenant = "<name>" (or namespace and hostgroup) and the tenant user's kubeconfig.`,
@@ -75,7 +75,7 @@ export function selectConsoleTenant(
       { target: target.name },
     );
   }
-  return target;
+  return { ...target, hostgroup: target.hostgroup };
 }
 
 export function consoleAssetsDirectory(): string {
@@ -117,12 +117,8 @@ export async function runWasmcloudConsole(
     assetsDirectory,
     io,
   });
-  const scope =
-    identity.hostgroup === undefined
-      ? identity.tenant
-      : `${identity.tenant} on host group ${identity.hostgroup}`;
   live.write(
-    `Console listening on ${server.url}\nScoped to tenant ${scope}.\nThe tenant credential stays in this process.\n`,
+    `Console listening on ${server.url}\nScoped to tenant ${identity.tenant} on host group ${tenant.hostgroup}.\nThe tenant credential stays in this process.\n`,
   );
   await new Promise<void>((resolve) => {
     const stop = () => {

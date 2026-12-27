@@ -204,6 +204,9 @@ describe('node:crypto overlay', () => {
     expect(() => randomFill(new Uint8Array(2), 4, () => {})).toThrow(
       outOfRange('offset', '>= 0 && <= 2', '4'),
     );
+    expect(() => randomFill(new Uint8Array(2), 3, undefined, () => {})).toThrow(
+      outOfRange('offset', '>= 0 && <= 2', '3'),
+    );
     expect(memoryRandomRequests).toEqual([]);
 
     // Fractional offsets and sizes truncate; offsets and sizes count elements.
@@ -297,6 +300,61 @@ describe('node:crypto overlay', () => {
         .update(key + guid)
         .digest('base64'),
     ).toBe('s3pPLMBiTxaQ9kYGzzhZRbK+xOo=');
+  });
+
+  it('hashes binary input the same as Node', () => {
+    const bytes = new Uint8Array([0, 1, 2, 253, 254, 255]);
+    const expected = nodeCreateHash('sha256').update(bytes).digest('hex');
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(expected);
+    expect(createHash('sha256').update(bytes.buffer).digest('hex')).toBe(expected);
+    expect(createHash('sha256').update(new DataView(bytes.buffer)).digest('hex')).toBe(expected);
+    expect(createHmac('sha256', bytes).update('msg').digest('hex')).toBe(
+      nodeCreateHmac('sha256', bytes).update('msg').digest('hex'),
+    );
+  });
+
+  it('encodes digests without a global Buffer', () => {
+    // Every digest length mod 3 (md5 16, sha1 20, sha384 48) exercises each base64 padding.
+    const expected = (['md5', 'sha1', 'sha384'] as const).map((algorithm) => {
+      const digest = nodeCreateHash(algorithm).update('abc').digest();
+      return {
+        algorithm,
+        bytes: new Uint8Array(digest),
+        hex: digest.toString('hex'),
+        base64: digest.toString('base64'),
+        base64url: digest.toString('base64url'),
+        latin1: digest.toString('latin1'),
+      };
+    });
+    const global = globalThis as { Buffer?: typeof Buffer };
+    const original = global.Buffer;
+    const results: Array<Record<string, string | Uint8Array>> = [];
+    delete global.Buffer;
+    try {
+      for (const { algorithm } of expected) {
+        const digest = (encoding?: string) => createHash(algorithm).update('abc').digest(encoding);
+        results.push({
+          hex: digest('hex'),
+          base64: digest('base64'),
+          base64url: digest('base64url'),
+          latin1: digest('latin1'),
+          raw: digest(),
+          unknown: digest('utf16le'),
+        });
+      }
+    } finally {
+      global.Buffer = original;
+    }
+    for (const [index, want] of expected.entries()) {
+      const got = results[index];
+      expect(got?.hex).toBe(want.hex);
+      expect(got?.base64).toBe(want.base64);
+      expect(got?.base64url).toBe(want.base64url);
+      expect(got?.latin1).toBe(want.latin1);
+      expect(got?.raw).toEqual(want.bytes);
+      // Without Buffer there is no codec for other encodings, so the bytes come back as they are.
+      expect(got?.unknown).toEqual(want.bytes);
+    }
   });
 
   it('matches Node HMAC-SHA256 and copies hash state', () => {
@@ -393,6 +451,19 @@ describe('node:crypto overlay', () => {
       randomFill(syncBuf, 1, 2, () => resolve());
     });
     expect(randomFill(syncBuf, 0, 2)).toBe(syncBuf);
+    // Without a size the fill runs from the offset to the end of the buffer.
+    seedMemoryRandom(1);
+    const whole = new Uint8Array(4);
+    expect(randomFill(whole)).toBe(whole);
+    expect(whole[0]).toBe(1);
+    expect(memoryRandomRequests.at(-1)).toBe(4n);
+    const tail = new Uint8Array(4);
+    const filled = await new Promise<Uint8Array>((resolve) => {
+      expect(randomFill(tail, 1, undefined, (_error, buffer) => resolve(buffer))).toBeUndefined();
+    });
+    expect(filled).toBe(tail);
+    expect(tail[0]).toBe(0);
+    expect(memoryRandomRequests.at(-1)).toBe(3n);
     expect(randomInt(10)).toBeGreaterThanOrEqual(0);
     expect(randomInt(2, 5)).toBeGreaterThanOrEqual(2);
     await new Promise<void>((resolve) => {
@@ -641,6 +712,9 @@ describe('byte helpers', () => {
     expect(toBytes(new Uint16Array([1]))).toBeInstanceOf(Uint8Array);
     expect(toBytes(new Uint8Array([1, 2]).buffer)).toEqual(new Uint8Array([1, 2]));
     expect(toBytes([3, 4])).toEqual(new Uint8Array([3, 4]));
+    for (const unsupported of [null, undefined, {}, true, 7n]) {
+      expect(toBytes(unsupported)).toEqual(new Uint8Array());
+    }
     expect(concatBytes(new Uint8Array([1]), new Uint8Array([2]))).toEqual(new Uint8Array([1, 2]));
     expect(decodeUtf8(encodeUtf8('hi'))).toBe('hi');
     expect(toArrayBuffer(new Uint8Array([9])).byteLength).toBe(1);

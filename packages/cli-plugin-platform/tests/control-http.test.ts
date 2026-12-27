@@ -116,6 +116,22 @@ describe('control auth', () => {
     ).toMatchObject({ ok: false, status: 401, error: 'Missing control credentials' });
   });
 
+  it('grants only invoke to an identity that lists no usable roles', () => {
+    process.env.DI_CONTROL_IDENTITIES = JSON.stringify([
+      { id: 'no-roles', token: TOKEN },
+      { id: 'bad-roles', token: ADMIN_TOKEN, roles: [7, null] },
+    ]);
+    for (const token of [TOKEN, ADMIN_TOKEN]) {
+      const headers = { authorization: `Bearer ${token}` };
+      expect(
+        authorizeControlRequest(new Request('http://local/', { headers }), ['invoke']),
+      ).toMatchObject({ ok: true, identity: { roles: ['invoke'] } });
+      expect(
+        authorizeControlRequest(new Request('http://local/', { headers }), ['admin']),
+      ).toMatchObject({ ok: false, status: 403 });
+    }
+  });
+
   it('fails closed when identities are configured but empty', () => {
     process.env.DI_CONTROL_IDENTITIES = '[]';
     expect(authorizeControlRequest(new Request('http://local/'))).toMatchObject({

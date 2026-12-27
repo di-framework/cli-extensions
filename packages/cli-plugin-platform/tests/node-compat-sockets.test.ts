@@ -8,6 +8,7 @@ import { DEFAULT_DEPS } from '../src/deps';
 import { hostInterfacesFromRequirements } from '../src/host-interface';
 import {
   formatIpSocketAddress,
+  type IpSocketAddress,
   ipSocketAddress,
   isIP,
   isIPv4,
@@ -16,6 +17,7 @@ import {
   parseIpv4,
   parseIpv6,
 } from '../src/node-compat/socket-address';
+import type { WasiTcpSocket, WasiUdpSocket } from '../src/node-compat/wasi-sockets';
 import { socketRequirementsFromJavaScript } from '../src/wit';
 import * as clock from './memory-wasi-clocks';
 import {
@@ -32,6 +34,7 @@ mock.module('wasi:sockets/types@0.3.0', () => ({ TcpSocket, UdpSocket }));
 mock.module('wasi:sockets/ip-name-lookup@0.3.0', () => ({ resolveAddresses }));
 
 const {
+  Socket,
   SocketAddress,
   createConnection,
   createServer,
@@ -52,6 +55,46 @@ const {
 afterEach(() => {
   resetMemorySockets();
 });
+
+const ok = <T>(val: T): { tag: 'ok'; val: T } => ({ tag: 'ok', val });
+const err = (val: string): { tag: 'err'; val: string } => ({ tag: 'err', val });
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const never = () => new Promise<never>(() => {});
+const LOCAL_V4: IpSocketAddress = { tag: 'ipv4', val: { port: 4000, address: [127, 0, 0, 1] } };
+const LOCAL_V6: IpSocketAddress = {
+  tag: 'ipv6',
+  val: { port: 4000, address: [0, 0, 0, 0, 0, 0, 0, 1], flowInfo: 0, scopeId: 0 },
+};
+
+/** A host UDP socket that binds anywhere and never receives, unless overridden. */
+function fakeUdp(overrides: Partial<WasiUdpSocket> = {}): WasiUdpSocket {
+  return {
+    bind: () => ok(undefined),
+    connect: () => ok(undefined),
+    send: async () => ok(undefined),
+    receive: never,
+    getLocalAddress: () => ok(LOCAL_V4),
+    getRemoteAddress: () => err('invalid-state'),
+    ...overrides,
+  };
+}
+
+/** A connected host TCP socket with an idle receive stream, unless overridden. */
+function fakeTcp(overrides: Partial<WasiTcpSocket> = {}): WasiTcpSocket {
+  return {
+    bind: () => ok(undefined),
+    connect: async () => ok(undefined),
+    listen: () => err('not-supported'),
+    send: async () => ok(undefined),
+    receive: () => [
+      { [Symbol.asyncIterator]: () => ({ next: never }) },
+      Promise.resolve(ok(undefined)),
+    ],
+    getLocalAddress: () => ok(LOCAL_V4),
+    getRemoteAddress: () => ok({ tag: 'ipv4', val: { port: 80, address: [10, 0, 0, 9] } }),
+    ...overrides,
+  };
+}
 
 describe('socket addresses', () => {
   it('parses IPv4, compressed IPv6, localhost, and tagged WIT values', () => {
@@ -394,6 +437,352 @@ describe('node:dgram overlay', () => {
     });
     expect((error as { code?: string }).code).toBe('EADDRINUSE');
     await new Promise<void>((resolve) => first.close(resolve));
+  });
+});
+
+describe('node:net overlay argument forms and host failures', () => {
+  it('accepts a callback in place of the host for connect and listen', async () => {
+    const received: string[] = [];
+    const server = createServer((socket) => {
+      socket.on('data', (chunk) => received.push(Buffer.from(chunk).toString()));
+    });
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    expect(server.address()).toMatchObject({ address: '0.0.0.0', family: 'IPv4' });
+    const port = server.address()?.port ?? 0;
+
+    const first = new Socket();
+    await new Promise<void>((resolve, reject) => {
+      first.once('error', reject);
+      first.connect(port, resolve);
+    });
+    expect(first.remoteAddress).toBe('127.0.0.1');
+    expect(first.remotePort).toBe(port);
+    await new Promise<void>((resolve) => first.end(resolve));
+    expect(first.destroyed).toBe(true);
+
+    const second = new Socket();
+    await new Promise<void>((resolve, reject) => {
+      second.once('error', reject);
+      second.connect(port, resolve);
+    });
+    await new Promise<void>((resolve) => second.end('bye', resolve));
+    expect(received).toEqual(['bye']);
+    server.close();
+  });
+
+  it('emits EINVAL for a write after destroy when no callback is given', () => {
+    const socket = new Socket();
+    const errors: Array<{ code?: string; syscall?: string }> = [];
+    socket.on('error', (error) => errors.push(error));
+    socket.destroy();
+    expect(socket.write('late')).toBe(false);
+    expect(errors).toEqual([expect.objectContaining({ code: 'EINVAL', syscall: 'write' })]);
+    expect(socket.bytesWritten).toBe(0);
+  });
+
+  it('reports a host that refuses to start sending', async () => {
+    const socket = new Socket();
+    socket.native = fakeTcp({
+      send: () => {
+        throw Object.assign(new Error('send stream rejected'), { code: 'EPIPE' });
+      },
+    });
+    const errors: Error[] = [];
+    socket.on('error', (error) => errors.push(error));
+    await new Promise<void>((resolve) => socket.connect(80, '10.0.0.9', resolve));
+    expect(errors.map((error) => error.message)).toEqual(['send stream rejected']);
+    expect(socket.readyState).toBe('open');
+    socket.destroy();
+  });
+
+  it('reports a receive stream failure once and closes the socket', async () => {
+    const socket = new Socket();
+    socket.native = fakeTcp({
+      receive: () => [
+        {
+          async *[Symbol.asyncIterator]() {
+            yield Uint8Array.of(104, 105);
+            throw Object.assign(new Error('connection reset by peer'), { code: 'ECONNRESET' });
+          },
+        },
+        Promise.resolve(ok(undefined)),
+      ],
+    });
+    const data: string[] = [];
+    const errors: Error[] = [];
+    socket.on('data', (chunk) => data.push(Buffer.from(chunk).toString()));
+    socket.on('error', (error) => errors.push(error));
+    const closed = new Promise<void>((resolve) => socket.once('close', resolve));
+    socket.connect(80, '10.0.0.9');
+    await closed;
+    expect(data).toEqual(['hi']);
+    expect(errors.map((error) => error.message)).toEqual(['connection reset by peer']);
+    expect(socket.destroyed).toBe(true);
+
+    // A failure after the caller destroyed the socket is not reported.
+    let fail: (error: Error) => void = () => {};
+    const pending = new Promise<never>((_resolve, reject) => {
+      fail = reject;
+    });
+    const quiet = new Socket();
+    quiet.native = fakeTcp({
+      receive: () => [
+        { [Symbol.asyncIterator]: () => ({ next: () => pending }) },
+        Promise.resolve(ok(undefined)),
+      ],
+    });
+    const late: Error[] = [];
+    quiet.on('error', (error) => late.push(error));
+    await new Promise<void>((resolve) => quiet.connect(80, '10.0.0.9', resolve));
+    quiet.destroy();
+    fail(new Error('too late'));
+    await tick();
+    expect(late).toEqual([]);
+  });
+
+  it('falls back to the dialed address when the host reports no socket names', async () => {
+    const socket = new Socket();
+    socket.native = fakeTcp({
+      getLocalAddress: () => err('invalid-state'),
+      getRemoteAddress: () => err('invalid-state'),
+    });
+    await new Promise<void>((resolve, reject) => {
+      socket.once('error', reject);
+      socket.connect(8443, '10.0.0.7', resolve);
+    });
+    expect(socket.address()).toBeNull();
+    expect(socket.remoteAddress).toBe('10.0.0.7');
+    expect(socket.remoteFamily).toBe('IPv4');
+    expect(socket.remotePort).toBe(8443);
+    socket.destroy();
+
+    // An accepted socket has no dialed address to fall back to.
+    const accepted = new Socket(
+      fakeTcp({
+        getLocalAddress: () => err('invalid-state'),
+        getRemoteAddress: () => err('invalid-state'),
+      }),
+    );
+    expect(accepted.address()).toBeNull();
+    expect(accepted.remoteAddress).toBe('');
+    expect(accepted.remotePort).toBe(0);
+    accepted.destroy();
+  });
+
+  it('emits ENOTFOUND when the listen hostname does not resolve', async () => {
+    const server = createServer();
+    const error = await new Promise<{ code?: string; syscall?: string }>((resolve) => {
+      server.once('error', resolve);
+      server.listen(0, 'missing.test');
+    });
+    expect(error).toMatchObject({ code: 'ENOTFOUND', syscall: 'bind' });
+    expect(server.listening).toBe(false);
+    expect(server.address()).toBeNull();
+  });
+
+  it('reports a failed accept unless the server was closed first', async () => {
+    const create = TcpSocket.create;
+    const accepts: Array<(result: unknown) => void> = [];
+    TcpSocket.create = (() =>
+      ok(
+        fakeTcp({
+          listen: () =>
+            ok({
+              async *[Symbol.asyncIterator]() {
+                yield await new Promise<unknown>((resolve) => accepts.push(resolve));
+              },
+            }),
+        }),
+      )) as unknown as typeof TcpSocket.create;
+    try {
+      const server = createServer();
+      const errors: Array<{ code?: string; syscall?: string }> = [];
+      server.on('error', (error) => errors.push(error));
+      await new Promise<void>((resolve) => server.listen(4000, '127.0.0.1', resolve));
+      expect(server.address()).toEqual({ address: '127.0.0.1', family: 'IPv4', port: 4000 });
+      await tick();
+      accepts[0]?.(err('connection-aborted'));
+      await tick();
+      expect(errors).toEqual([
+        expect.objectContaining({ code: 'ECONNABORTED', syscall: 'accept' }),
+      ]);
+
+      const closing = createServer();
+      const late: Error[] = [];
+      closing.on('error', (error) => late.push(error));
+      await new Promise<void>((resolve) => closing.listen(4000, '127.0.0.1', resolve));
+      await tick();
+      closing.close();
+      accepts[1]?.(err('connection-aborted'));
+      await tick();
+      expect(late).toEqual([]);
+    } finally {
+      TcpSocket.create = create;
+    }
+  });
+});
+
+describe('node:dgram overlay argument forms and host failures', () => {
+  const bound = (bind: (socket: ReturnType<typeof createSocket>, done: () => void) => void) =>
+    new Promise<ReturnType<typeof createSocket>>((resolve, reject) => {
+      const socket = createSocket('udp4');
+      socket.once('error', reject);
+      bind(socket, () => resolve(socket));
+    });
+
+  it('accepts every bind argument form', async () => {
+    const callbackOnly = await bound((socket, done) => socket.bind(done));
+    expect(callbackOnly.address()).toMatchObject({ address: '0.0.0.0', family: 'IPv4' });
+    expect(callbackOnly.address().port).toBeGreaterThan(0);
+
+    const options = await bound((socket, done) =>
+      socket.bind({ port: 50123, address: '127.0.0.1' }, done),
+    );
+    expect(options.address()).toEqual({ address: '127.0.0.1', family: 'IPv4', port: 50123 });
+
+    const portAndCallback = await bound((socket, done) => socket.bind(50124, done));
+    expect(portAndCallback.address()).toEqual({ address: '0.0.0.0', family: 'IPv4', port: 50124 });
+
+    const defaults = createSocket('udp6');
+    await new Promise<void>((resolve) => {
+      defaults.once('listening', resolve);
+      defaults.bind({});
+    });
+    expect(defaults.address().family).toBe('IPv6');
+    expect(parseIpv6(defaults.address().address)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it('accepts every send argument form', async () => {
+    const messages: string[] = [];
+    const server = await bound((socket, done) => socket.bind(0, '127.0.0.1', done));
+    const all = new Promise<void>((resolve) => {
+      server.on('message', (msg) => {
+        messages.push(Buffer.from(msg).toString());
+        if (messages.length === 4) resolve();
+      });
+    });
+    const port = server.address().port;
+    const client = createSocket('udp4');
+    const sent: Array<[Error | null | undefined, number | undefined]> = [];
+    const record = (error?: Error | null, bytes?: number) => {
+      sent.push([error, bytes]);
+    };
+    client.send('abcdef', 2, 2, port, record);
+    client.send('abcdef', 0, 3, port, '127.0.0.1');
+    client.send('one', port, '127.0.0.1', record);
+    client.send('four', port, '127.0.0.1', undefined, record);
+    await all;
+    expect(messages.sort()).toEqual(['abc', 'cd', 'four', 'one']);
+    expect(sent.sort((left, right) => (left[1] ?? 0) - (right[1] ?? 0))).toEqual([
+      [null, 2],
+      [null, 3],
+      [null, 4],
+    ]);
+    server.close();
+    client.close();
+  });
+
+  it('binds an unbound IPv6 socket to the unspecified address on first send', async () => {
+    const server = createSocket('udp6');
+    await new Promise<void>((resolve) => server.bind(0, '::1', resolve));
+    const message = new Promise<{ text: string; family: string; port: number }>((resolve) => {
+      server.on('message', (msg, rinfo) =>
+        resolve({ text: Buffer.from(msg).toString(), family: rinfo.family, port: rinfo.port }),
+      );
+    });
+    const client = createSocket('udp6');
+    await new Promise<void>((resolve, reject) => {
+      client.send('six', server.address().port, '::1', (error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+    expect(client.address().family).toBe('IPv6');
+    expect(parseIpv6(client.address().address)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(await message).toEqual({ text: 'six', family: 'IPv6', port: client.address().port });
+    server.close();
+    client.close();
+  });
+
+  it('reports unresolvable hosts and sends after close', async () => {
+    const binding = createSocket('udp4');
+    const bindError = await new Promise<{ code?: string; syscall?: string }>((resolve) => {
+      binding.once('error', resolve);
+      binding.bind(0, 'missing.test');
+    });
+    expect(bindError).toMatchObject({ code: 'ENOTFOUND', syscall: 'bind' });
+
+    const client = createSocket('udp4');
+    const withCallback = await new Promise<Error | null | undefined>((resolve) => {
+      client.send('lost', 9, 'missing.test', resolve);
+    });
+    expect(withCallback).toMatchObject({ code: 'ENOTFOUND', syscall: 'send' });
+
+    const emitted = await new Promise<{ code?: string; syscall?: string }>((resolve) => {
+      client.once('error', resolve);
+      client.send('lost', 9, 'missing.test');
+    });
+    expect(emitted).toMatchObject({ code: 'ENOTFOUND', syscall: 'send' });
+
+    client.close();
+    const afterClose = await new Promise<Error | null | undefined>((resolve) => {
+      client.send('late', 9, '127.0.0.1', resolve);
+    });
+    expect(afterClose).toMatchObject({ code: 'EINVAL', syscall: 'send' });
+  });
+
+  it('delivers a datagram whose host result carries no sender address', async () => {
+    for (const [type, local, family] of [
+      ['udp4', LOCAL_V4, 'IPv4'],
+      ['udp6', LOCAL_V6, 'IPv6'],
+    ] as const) {
+      const socket = createSocket(type);
+      let receives = 0;
+      socket.native = fakeUdp({
+        getLocalAddress: () => ok(local),
+        receive: () => {
+          receives += 1;
+          return receives === 1 ? Promise.resolve(ok(Uint8Array.of(104, 105))) : never();
+        },
+      });
+      const message = new Promise<unknown>((resolve) => {
+        socket.once('message', (msg, rinfo) =>
+          resolve({ text: Buffer.from(msg).toString(), rinfo }),
+        );
+      });
+      socket.bind(4000, type === 'udp6' ? '::1' : '127.0.0.1');
+      expect(await message).toEqual({
+        text: 'hi',
+        rinfo: { address: '', family, port: 0, size: 2 },
+      });
+      socket.close();
+    }
+  });
+
+  it('reports a failed receive unless the socket was closed first', async () => {
+    const socket = createSocket('udp4');
+    socket.native = fakeUdp({ receive: async () => err('connection-reset') });
+    const error = await new Promise<{ code?: string; syscall?: string }>((resolve) => {
+      socket.once('error', resolve);
+      socket.bind(4000, '127.0.0.1');
+    });
+    expect(error).toMatchObject({ code: 'ECONNRESET', syscall: 'recv' });
+
+    let fail: (result: unknown) => void = () => {};
+    const closing = createSocket('udp4');
+    closing.native = fakeUdp({
+      receive: () =>
+        new Promise<unknown>((resolve) => {
+          fail = resolve;
+        }),
+    });
+    const late: Error[] = [];
+    closing.on('error', (failure) => late.push(failure));
+    await new Promise<void>((resolve) => closing.bind(4000, '127.0.0.1', resolve));
+    closing.close();
+    fail(err('connection-reset'));
+    await tick();
+    expect(late).toEqual([]);
   });
 });
 

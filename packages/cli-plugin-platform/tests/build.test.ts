@@ -678,6 +678,49 @@ it('fails sqlite composition when the provider asset or wac plug step is missing
   ).rejects.toMatchObject({ code: 'WASMCLOUD_SQLITE_COMPOSE_FAILED', exitCode: 3 });
 });
 
+it('runs wac from PATH when it is there, else from the SQLite toolchain directory', async () => {
+  const root = makeProject();
+  const assets = makeAssets();
+  mkdirSync(join(assets, 'sqlite'), { recursive: true });
+  writeFileSync(join(assets, 'sqlite', 'di-framework-sqlite.wasm'), 'sqlite-provider');
+  const tools = mkdtempSync(join(tmpdir(), 'wasmcloud-sqlite-tools-'));
+  mkdirSync(join(tools, 'bin'));
+  writeFileSync(join(tools, 'bin', 'wac'), '#!/bin/sh\n');
+  const compose = async (captures: Record<string, string | undefined>) => {
+    const invocations: RunnerInvocation[] = [];
+    await buildComponent(
+      loadProject(root),
+      captureIo().io,
+      fakeDeps({
+        cwd: root,
+        assets,
+        invocations,
+        captures,
+        bundleContents: 'import "di-framework:sqlite/database@0.1.0";\nexport default 1;\n',
+        componentOutput: () => `\0asm sqlite-import`,
+        capturedStdout: {
+          wit: 'world application {\n  export wasi:http/handler@0.3.0;\n  import di-framework:sqlite/database@0.1.0;\n}\n',
+        },
+      }),
+    );
+    const plug = invocations.find((invocation) => invocation.args[0] === 'plug');
+    return { command: plug?.command, path: plug?.env?.PATH };
+  };
+  const previous = process.env.DF_SQLITE_TOOLS_DIR;
+  process.env.DF_SQLITE_TOOLS_DIR = tools;
+  try {
+    const bundled = await compose({});
+    expect(bundled.command).toBe(join(tools, 'bin', 'wac'));
+    expect(bundled.path?.split(':')[0]).toBe(join(tools, 'bin'));
+    const onPath = await compose({ wac: 'wac-cli 0.6.1' });
+    expect(onPath.command).toBe('wac');
+    expect(onPath.path?.split(':')[0]).toBe(join(tools, 'bin'));
+  } finally {
+    if (previous === undefined) delete process.env.DF_SQLITE_TOOLS_DIR;
+    else process.env.DF_SQLITE_TOOLS_DIR = previous;
+  }
+});
+
 it('writes the cron invoker dependency for ingress-free components without scheduled jobs', async () => {
   const root = makeProject({ name: 'Empty Worker', entry: 'src/app.ts', ingress: false });
   await buildComponent(

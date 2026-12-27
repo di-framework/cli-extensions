@@ -16,6 +16,7 @@ import {
   parseHttpRequest,
   parseHttpResponse,
   serializeHeaders,
+  serializeHttpRequest,
   serializeHttpResponse,
 } from '../src/node-compat/http-parser';
 import * as clock from './memory-wasi-clocks';
@@ -538,6 +539,202 @@ describe('node:http overlay', () => {
     raw.close();
     rawBad.close();
     upgrader.end();
+  });
+});
+
+describe('node:http overlay callbacks, connections, and oversized heads', () => {
+  const connected = async (port: number) => {
+    const socket = createConnection({ host: '127.0.0.1', port });
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve);
+      socket.once('error', reject);
+    });
+    return socket;
+  };
+  const readUntil = (socket: ReturnType<typeof createConnection>, marker: string) =>
+    new Promise<string>((resolve) => {
+      let text = '';
+      socket.on('data', (chunk) => {
+        text += Buffer.from(chunk).toString();
+        if (text.includes(marker)) resolve(text);
+      });
+    });
+
+  it('serializes a request line without headers', () => {
+    expect(Buffer.from(serializeHttpRequest('GET', '/', {})).toString()).toBe(
+      'GET / HTTP/1.1\r\n\r\n',
+    );
+    expect(Buffer.from(serializeHttpRequest('GET', '/', { host: 'a' })).toString()).toBe(
+      'GET / HTTP/1.1\r\nhost: a\r\n\r\n',
+    );
+  });
+
+  it('runs end(chunk, callback) on both sides and stringifies scalar request headers', async () => {
+    const order: string[] = [];
+    let seen: Record<string, unknown> = {};
+    const server = createServer((req, res) => {
+      const chunks: Uint8Array[] = [];
+      req.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+      req.on('end', () => {
+        seen = { ...req.headers, body: Buffer.concat(chunks).toString() };
+        res.end('pong', () => order.push('response finished'));
+      });
+    });
+    server.listen(0, '127.0.0.1');
+    const body = await new Promise<string>((resolve, reject) => {
+      const req = request(
+        { host: '127.0.0.1', port: server.address()?.port, method: 'POST' },
+        (res) => {
+          const chunks: Uint8Array[] = [];
+          res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+          res.on('end', () => resolve(Buffer.concat(chunks).toString()));
+        },
+      );
+      req.on('error', reject);
+      req.setHeader('X-Attempt', 3);
+      req.setHeader('X-Tags', ['a', 'b']);
+      expect(req.getHeader('x-attempt')).toBe('3');
+      expect(req.getHeader('x-tags')).toEqual(['a', 'b']);
+      req.end('ping', () => order.push('request finished'));
+    });
+    expect(body).toBe('pong');
+    expect(seen).toMatchObject({ 'x-attempt': '3', 'x-tags': 'a, b', body: 'ping' });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(['request finished', 'response finished']);
+    server.close();
+  });
+
+  it('uses a socket that createConnection hands over through its callback', async () => {
+    const server = createServer((_req, res) => res.end('callback'));
+    server.listen(0, '127.0.0.1');
+    const port = server.address()?.port ?? 0;
+    const ready = await connected(port);
+    const body = await new Promise<string>((resolve, reject) => {
+      const req = request(
+        {
+          host: '127.0.0.1',
+          port,
+          createConnection: (_options, callback) => {
+            // The socket is already open, so the request is written without waiting for connect.
+            queueMicrotask(() => callback?.(null, ready));
+            return undefined as never;
+          },
+        },
+        (res) => {
+          const chunks: Uint8Array[] = [];
+          res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+          res.on('end', () => resolve(Buffer.concat(chunks).toString()));
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(body).toBe('callback');
+    server.close();
+  });
+
+  it('destroys a socket that arrives after the request was aborted', async () => {
+    const server = createServer();
+    server.listen(0, '127.0.0.1');
+    const late = await connected(server.address()?.port ?? 0);
+    let deliver: () => void = () => {};
+    const req = request({
+      host: '127.0.0.1',
+      port: server.address()?.port,
+      createConnection: (_options, callback) => {
+        deliver = () => callback?.(null, late);
+        return undefined as never;
+      },
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    req.abort();
+    deliver();
+    expect(late.destroyed).toBe(true);
+    expect(req.socket).toBeUndefined();
+    server.close();
+  });
+
+  it('waits for the rest of a split response head and rejects an oversized one', async () => {
+    const split = createNetServer((socket) => {
+      socket.once('data', () => {
+        socket.write('HTTP/1.1 200 OK\r\nContent-Le');
+        queueMicrotask(() => socket.write('ngth: 2\r\n\r\nok'));
+      });
+    });
+    split.listen(0, '127.0.0.1');
+    const body = await new Promise<string>((resolve, reject) => {
+      get({ host: '127.0.0.1', port: split.address()?.port }, (res) => {
+        const chunks: Uint8Array[] = [];
+        res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+        res.on('end', () => resolve(Buffer.concat(chunks).toString()));
+      }).on('error', reject);
+    });
+    expect(body).toBe('ok');
+
+    const endless = createNetServer((socket) => {
+      socket.once('data', () =>
+        socket.write(`HTTP/1.1 200 OK\r\nX-Big: ${'a'.repeat(maxHeaderSize)}`),
+      );
+    });
+    endless.listen(0, '127.0.0.1');
+    const error = await new Promise<Error>((resolve) => {
+      get({ host: '127.0.0.1', port: endless.address()?.port }).once('error', resolve);
+    });
+    expect(error.message).toBe('HTTP header too large');
+    split.close();
+    endless.close();
+  });
+
+  it('answers a request whose head arrives in pieces and drops an oversized one', async () => {
+    const server = createServer((req, res) => res.end(`${req.method} ${req.url}`));
+    server.listen(0, '127.0.0.1');
+    const port = server.address()?.port ?? 0;
+
+    const slow = await connected(port);
+    const answered = readUntil(slow, 'GET /split');
+    slow.write('GET /split HTTP/1.1\r\nHo');
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    slow.write('st: localhost\r\n\r\n');
+    expect(await answered).toStartWith('HTTP/1.1 200 OK');
+
+    const oversized = await connected(port);
+    const closed = new Promise<void>((resolve) => oversized.once('end', resolve));
+    oversized.write(`GET / HTTP/1.1\r\nX-Big: ${'a'.repeat(maxHeaderSize)}`);
+    await closed;
+    slow.end();
+    server.close();
+  });
+
+  it('reports a malformed request line and closes that connection', async () => {
+    const server = createServer((_req, res) => res.end('unreachable'));
+    server.listen(0, '127.0.0.1');
+    const failure = new Promise<Error>((resolve) => server.once('error', resolve));
+    const invalid = await connected(server.address()?.port ?? 0);
+    const closed = new Promise<void>((resolve) => invalid.once('end', resolve));
+    invalid.write('INVALID\r\n\r\n');
+    expect((await failure).message).toBe('Invalid HTTP request line: INVALID');
+    await closed;
+    server.close();
+  });
+
+  it('finishes a request whose whole body arrives with its head', async () => {
+    const bodies: string[] = [];
+    const server = createServer((req, res) => {
+      const chunks: Uint8Array[] = [];
+      req.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+      req.on('end', () => {
+        bodies.push(Buffer.concat(chunks).toString());
+        res.end(`got ${bodies.length}`);
+      });
+    });
+    server.listen(0, '127.0.0.1');
+    const client = await connected(server.address()?.port ?? 0);
+    const first = readUntil(client, 'got 1');
+    client.write('POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nhello');
+    await first;
+    expect(bodies).toEqual(['hello']);
+    client.end();
+    server.close();
   });
 });
 
