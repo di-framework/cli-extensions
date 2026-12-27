@@ -877,8 +877,8 @@ describe('console branches', () => {
     const stopped = await running;
     expect(stopped.text).toContain(`Console stopped (${address?.[1]})`);
     expect(captured.stdout.join('')).toBe('');
-    expect(banner).toContain('tenant development');
-    expect(banner).toContain('tenant-development');
+    // The banner names the host group of the resolved connection the identity is built from.
+    expect(banner).toContain('Scoped to tenant development on host group tenant-development.\n');
     expect(banner).not.toContain('namespace');
 
     const hidden = `${indexPath}.aside`;
