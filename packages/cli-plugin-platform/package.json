@@ -26,6 +26,9 @@
     "cli-extension",
     "di-framework"
   ],
+  "engines": {
+    "node": "^22.18.0 || >=24.11.0"
+  },
   "scripts": {
     "test": "bun test",
     "build": "rm -rf dist && bun x tsc -p tsconfig.dist.json && bun build assets/http-adapter.ts --outfile dist/assets/http-adapter.js --packages bundle --external 'wasi:*' --external 'wasmcloud:*' --external 'di-framework:*' --external '@di-framework/actors' --external '@di-framework/actors/portable' --external '@di-framework/repo' --external '@di-framework/repo/portable' --external '@di-framework/queues' --external '@di-framework/queues/portable' --external 'virtual:di-framework-application' --external 'virtual:di-framework-wasmcloud-guests' --external 'virtual:di-framework-wasmcloud-actors' --external 'virtual:di-framework-wasmcloud-cron' --external 'virtual:di-framework-wasmcloud-queues' --external 'virtual:di-framework-wasmcloud-runtime' && bun build assets/queue-adapter.ts --outfile dist/assets/queue-adapter.js --packages bundle --external 'wasi:*' --external 'wasmcloud:*' --external 'di-framework:*' --external '@di-framework/actors' --external '@di-framework/actors/portable' --external 'virtual:di-framework-application' --external 'virtual:di-framework-wasmcloud-guests' --external 'virtual:di-framework-wasmcloud-actors' && cp -R assets/wit dist/assets/wit && cp -R assets/platform dist/assets/platform && bun ../../scripts/copy-sqlite-asset.ts && bun ../../scripts/fix-esm-imports.ts dist && bun build console-ui/src/main.tsx --outdir dist/console-ui --target browser --minify --entry-naming 'app.[ext]' --asset-naming '[name].[ext]' --public-path /assets/ && cp console-ui/index.html dist/console-ui/index.html"
@@ -39,10 +42,10 @@
     }
   },
   "dependencies": {
-    "@babel/core": "7.29.7",
-    "@babel/plugin-transform-async-to-generator": "7.29.7",
+    "@babel/core": "8.1.9",
+    "@babel/plugin-transform-async-to-generator": "8.1.5",
     "@bytecodealliance/jco": "1.43.0",
-    "@di-framework/actors": "^5",
+    "@di-framework/actors": "^6",
     "@di-framework/cli-extension": "^5",
     "@di-framework/componentize-qjs": "0.4.4-di.5",
     "@di-framework/platform": "^6",
@@ -64,17 +67,16 @@
   ],
   "devDependencies": {
     "@di-framework/bindings": "^6",
-    "@di-framework/config": "^5",
-    "@di-framework/core": "^5",
+    "@di-framework/config": "^6",
+    "@di-framework/core": "^6",
     "@patternfly/react-core": "^6.6.1",
     "@patternfly/react-icons": "^6.6.1",
     "@patternfly/react-table": "^6.6.1",
-    "@types/babel__core": "^7.20.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "mobx": "^7.0.5",
     "mobx-react-lite": "^5.1.0",
-    "mobx-state-tree": "^8.0.0",
+    "mobx-state-tree": "^9.0.5",
     "react": "19",
     "react-dom": "19"
   }
