@@ -24,6 +24,10 @@ updates:
           - "*"
         update-types:
           - "major"
+    ignore:
+      # TypeScript majors are held until the baseUrl / compiler-API migration is done.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps"
       include: "scope"
