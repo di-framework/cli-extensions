@@ -1,7 +1,7 @@
-import { type PluginObj, types as t, template } from '@babel/core';
+import { type PluginObject, types as t, template } from '@babel/core';
 
 /** Lower for-await loops before async-to-generator, retaining native generators. */
-export function lowerForAwait(): PluginObj {
+export function lowerForAwait(): PluginObject {
   return {
     visitor: {
       Program(program, state) {
